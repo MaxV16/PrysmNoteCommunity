@@ -2,6 +2,7 @@
 
 import { playPriorityTick } from "@/lib/sounds";
 import {
+  cyclePriority,
   TIER_COLORS,
   TIER_LABELS,
   TIER_VALUES,
@@ -97,8 +98,9 @@ export function PriorityMenuOptions({
   className = "",
 }: PriorityMenuOptionsProps) {
   const choose = (tier: PriorityTier) => {
-    playPriorityFeedback(tier);
-    onSelect(tier);
+    const next = tier === value ? cyclePriority(tier) : tier;
+    playPriorityFeedback(next);
+    onSelect(next);
   };
 
   return (
@@ -120,6 +122,11 @@ export function PriorityMenuOptions({
               aria-checked={inMenu ? selected : undefined}
               aria-pressed={inMenu ? undefined : selected}
               aria-label={TIER_LABELS[tier]}
+              title={
+                selected
+                  ? `${TIER_LABELS[tier]}. Press again for ${TIER_LABELS[cyclePriority(tier)]}`
+                  : undefined
+              }
               tabIndex={inMenu ? -1 : undefined}
               disabled={disabled}
               onClick={() => choose(tier)}

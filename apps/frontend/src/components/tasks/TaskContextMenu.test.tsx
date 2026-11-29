@@ -111,6 +111,15 @@ describe("TaskContextMenu - task menu", () => {
     expect(mocks.updateTask).toHaveBeenCalledWith("t1", { priority: 1 });
   });
 
+  it("cycles the current priority when its pill is pressed again", () => {
+    const { onClose } = renderTaskMenu();
+
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Medium" }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mocks.updateTask).toHaveBeenCalledWith("t1", { priority: 1 });
+  });
+
   it("duplicate calls createTask with the clone payload", () => {
     renderTaskMenu();
     fireEvent.click(screen.getByText("Duplicate"));

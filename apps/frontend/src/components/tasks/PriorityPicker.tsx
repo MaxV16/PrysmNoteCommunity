@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { PopoverMenu } from "@/components/ui/PopoverMenu";
 import { PrioritySignal, playPriorityFeedback } from "./PrioritySignal";
 import {
+  cyclePriority,
   TIER_COLORS,
   TIER_LABELS,
   TIER_VALUES,
@@ -101,9 +102,10 @@ export function PriorityPicker({
   }, [open, value]);
 
   const choose = (next: PriorityTier) => {
-    if (next !== value) onChange(next);
+    const target = next === value ? cyclePriority(next) : next;
+    if (target !== value) onChange(target);
     setPulse((n) => n + 1);
-    playPriorityFeedback(next);
+    playPriorityFeedback(target);
     if (closeTimer.current) clearTimeout(closeTimer.current);
     closeTimer.current = setTimeout(() => setOpen(false), CLOSE_DELAY_MS);
   };
@@ -187,6 +189,11 @@ export function PriorityPicker({
                 role="option"
                 aria-selected={selected}
                 aria-label={TIER_LABELS[tier]}
+                title={
+                  selected
+                    ? `${TIER_LABELS[tier]}. Press again for ${TIER_LABELS[cyclePriority(tier)]}`
+                    : undefined
+                }
                 onClick={() => choose(tier)}
                 className={`flex w-full items-center gap-2.5 px-2.5 py-2 text-left transition-colors ${
                   selected ? "bg-elevated" : "hover:bg-hover/40"

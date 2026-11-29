@@ -59,6 +59,16 @@ describe("PriorityPicker", () => {
     );
   });
 
+  it("cycles the selected tier when it is pressed again", () => {
+    const onChange = vi.fn();
+    render(<PriorityPicker value={1} onChange={onChange} />);
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Priority" }));
+    fireEvent.click(screen.getByRole("option", { name: "High" }));
+
+    expect(onChange).toHaveBeenCalledWith(3);
+  });
+
   it("uses the compact dot trigger in the drawer header", () => {
     render(<PriorityPicker variant="dot" value={3} onChange={vi.fn()} />);
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizePriority, TIER_COLORS, TIER_LABELS } from "./priority";
+import { cyclePriority, normalizePriority, TIER_COLORS, TIER_LABELS } from "./priority";
 
 describe("normalizePriority", () => {
   it("keeps canonical 1-3 tier values", () => {
@@ -17,6 +17,14 @@ describe("normalizePriority", () => {
     expect(normalizePriority(undefined)).toBe(2);
     expect(normalizePriority(null)).toBe(2);
     expect(normalizePriority(0)).toBe(2);
+  });
+});
+
+describe("cyclePriority", () => {
+  it("walks High to Low, Low to Medium and Medium back to High", () => {
+    expect(cyclePriority(1)).toBe(3);
+    expect(cyclePriority(3)).toBe(2);
+    expect(cyclePriority(2)).toBe(1);
   });
 });
 
