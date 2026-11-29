@@ -223,34 +223,47 @@ export function SidebarLeft({
 
       {/* Account + appearance */}
       <div className="shrink-0 border-t border-border px-2 py-2">
-        {user && (
-          <button
-            onClick={() => router.push("/settings")}
-            className="mb-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
-          >
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/20 text-xs font-bold text-accent">
-              {(user.display_name || user.email || "U")[0].toUpperCase()}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-left">{user.display_name || user.email}</span>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          </button>
-        )}
-
         {isDrawer ? (
-          <button
-            onClick={handleLogout}
-            className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
-            </svg>
-            <span className="flex-1 text-left">Log out</span>
-          </button>
-        ) : (
-          <div className="relative flex items-center gap-1">
+          <>
+            {user && (
+              <button
+                onClick={() => router.push("/settings")}
+                title="Account settings"
+                className="mb-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
+              >
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/20 text-xs font-bold text-accent">
+                  {(user.display_name || user.email || "U")[0].toUpperCase()}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-left">{user.display_name || user.email}</span>
+              </button>
+            )}
             <button
               onClick={handleLogout}
-              className="icon-btn"
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
+              </svg>
+              <span className="flex-1 text-left">Log out</span>
+            </button>
+          </>
+        ) : (
+          <div className="flex items-center gap-1">
+            {user && (
+              <button
+                onClick={() => router.push("/settings")}
+                title="Account settings"
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary"
+              >
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/20 text-xs font-bold text-accent">
+                  {(user.display_name || user.email || "U")[0].toUpperCase()}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-left">{user.display_name || user.email}</span>
+              </button>
+            )}
+            <button
+              onClick={handleLogout}
+              className="icon-btn shrink-0"
               title="Log out"
               aria-label="Log out"
             >
