@@ -4,6 +4,8 @@ Prysm Note is an AI task manager with a real timeline, linked notes, habits, foc
 
 [Website](https://prysmnote.com) | [Pricing](https://prysmnote.com/pricing) | [Guides](https://prysmnote.com/marketing/learn) | [Discord](https://discord.gg/ywBxaWVuXC)
 
+[![mcptry](https://mcptry.com/badge/io.github.MaxV16/prysm-note)](https://mcptry.com/servers/io.github.MaxV16/prysm-note)
+
 ![Prysm Note](https://prysmnote.com/og-image.png)
 
 The hosted product adds the assistant, the Vault, finance, Slack, GitHub and calendar sync. This repository is the open core: tasks, the timeline, notes, watchlist, habits, countdowns and the assistant with your own AI key (BYOK).
@@ -88,8 +90,6 @@ Open http://localhost:3000
 - Cross-referencing and linking tasks across projects
 - Provider routing: OpenAI, Google Gemini, DeepSeek, OpenRouter
 - Semantic search via pgvector embeddings
-  server transcription fallback (OpenRouter Whisper Large V3 Turbo, ZDR) for
-  implementation that opens a PR for review
 ### Security
 - JWT authentication (15-min access + 7-day refresh tokens)
 - Row-Level Security (RLS) on all database tables
@@ -116,11 +116,6 @@ Open http://localhost:3000
 
 See the [Developer Theming Guide](#-developer-theming-guide) below for details.
 
-### Google Calendar Sync
-- OAuth 2.0 integration
-- Two-way sync (push tasks to calendar, pull events)
-- Token storage with auto-refresh
-
 ## Environment Variables
 
 Key variables in `.env`:
@@ -130,8 +125,8 @@ Key variables in `.env`:
 | `DATABASE_URL` | Yes | PostgreSQL connection string |
 | `JWT_SECRET_KEY` | Yes | 64-char random string for JWT |
 | `ENCRYPTION_KEY` | Yes | 44-char Fernet key for API key encryption |
-| `GOOGLE_CLIENT_ID` | No | Google Calendar OAuth |
-| `GOOGLE_CLIENT_SECRET` | No | Google Calendar OAuth |
+| `GOOGLE_CLIENT_ID` | No | Google OAuth (SSO) |
+| `GOOGLE_CLIENT_SECRET` | No | Google OAuth (SSO) |
 | `NEXT_PUBLIC_API_URL` | No | API URL (default: http://localhost:8000/api) |
 
 Generate keys:
@@ -183,7 +178,7 @@ All providers implement `LLMClient` ABC in `app/llm/base.py`. Register with `@re
 | `POST /api/ai/chat/stream` | AI chat (SSE streaming) |
 | `GET /api/ai/sessions` | List AI chat sessions |
 | `POST /api/keys` | Save API key (encrypted) |
-| `GET /api/calendar/status` + `POST /api/calendar/pull` | Google Calendar connection status + manual event pull |
+
 
 ## Common Commands
 

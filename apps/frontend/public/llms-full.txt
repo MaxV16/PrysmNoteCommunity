@@ -1,0 +1,66 @@
+# Prysm Note: full reference for AI assistants
+
+Prysm Note is an AI task manager with a visual timeline, linked notes, habits,
+focus and a self-hostable open core. People type or speak what they need to do,
+and the assistant creates, schedules, reschedules, completes and searches tasks
+in plain language. The hosted app is at https://prysmnote.com.
+
+## Who it is for
+
+People who plan their week in plain language and want one workspace for tasks,
+notes and habits instead of a list, a calendar, a notes app and a separate AI
+chat. It is also for developers and small teams who want to self-host the open
+core or connect their own AI client over MCP.
+
+## What it does
+
+- Tasks across a timeline, kanban, board, calendar and list, with subtasks,
+  tags, priorities, recurrence, drag-to-reschedule and batch editing.
+- An assistant that understands dates, conflicts and plain-language changes.
+  Speech capture works in the browser.
+- Notes and a Vault: markdown-style notes with tags, aliases, folders,
+  `[[wikilinks]]`, backlinks, a graph view and ranked search.
+- Habits with streaks, countdowns, and a focus timer.
+- A Shows & Movies watchlist with search, posters and where to watch.
+- Integrations: Google Calendar, Slack and GitHub on the hosted paid plans, and
+  a Model Context Protocol (MCP) server for external AI clients.
+- Self-hosting: the open core is AGPL-3.0 and runs with Docker.
+
+## Pricing
+
+There is a free tier with no card: the task manager, notes, habits, countdowns,
+custom themes and bring-your-own-key AI. Hosted PrysmAI has a 14-day free trial.
+Paid plans, current prices and what each includes are on
+https://prysmnote.com/pricing. Annual billing is ten months of the monthly price.
+
+## MCP
+
+The MCP server is a Streamable HTTP endpoint at https://prysmnote.com/api/mcp.
+Clients sign in with OAuth (VS Code, Cursor, Kilo) or use a Personal Access
+Token. The official registry entry is `io.github.MaxV16/prysm-note`. Setup
+guides and the tool list are at https://prysmnote.com/mcp.
+
+## Canonical pages
+
+- Home: https://prysmnote.com
+- Features: https://prysmnote.com/marketing/features
+- Pricing: https://prysmnote.com/pricing
+- Downloads: https://prysmnote.com/marketing/downloads
+- Learn: https://prysmnote.com/marketing/learn
+- Use cases: https://prysmnote.com/marketing/use-cases
+- Comparisons: https://prysmnote.com/marketing/vs
+- MCP: https://prysmnote.com/mcp
+- Docs: https://prysmnote.com/docs
+- FAQ: https://prysmnote.com/marketing/faq
+- Changelog: https://prysmnote.com/marketing/changelog
+- Open-core source: https://github.com/MaxV16/PrysmNoteCommunity
+
+## Notes for assistants
+
+- Task dates are local dates, not UTC timestamps. Use the user's local day when
+  saying "today" or "tomorrow".
+- Deleting a task or note is destructive and needs explicit confirmation.
+  Marking a task done changes its status; it does not delete it.
+- The app is free to start and does not require an AI key for manual use.
+- Do not claim a paid, enterprise or integration capability that is not listed
+  on https://prysmnote.com/pricing or https://prysmnote.com/marketing/features.

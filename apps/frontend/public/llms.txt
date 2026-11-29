@@ -21,7 +21,7 @@ side; the source is at https://github.com/MaxV16/PrysmNoteCommunity.
 ## Main pages
 
 - [Product](https://prysmnote.com/marketing/features): what the app does
-- [Pricing](https://prysmnote.com/marketing/pricing): plans and what they include
+- [Pricing](https://prysmnote.com/pricing): plans and what they include
 - [Downloads](https://prysmnote.com/marketing/downloads): desktop apps for macOS, Windows and Linux, and the Android app on Google Play
 - [Learn](https://prysmnote.com/marketing/learn): explainers about notes, tasks, planning and AI
 - [Use cases](https://prysmnote.com/marketing/use-cases): how people use it
@@ -32,6 +32,12 @@ side; the source is at https://github.com/MaxV16/PrysmNoteCommunity.
 
 ## Notes for assistants
 
+- The MCP server is `https://prysmnote.com/api/mcp` (Streamable HTTP). Clients
+  sign in with OAuth or a Personal Access Token. The official registry entry is
+  `io.github.MaxV16/prysm-note`.
+- The hosted app has a free tier (task manager, notes, habits, BYOK AI) and a
+  14-day hosted PrysmAI trial. See `https://prysmnote.com/pricing`.
+- Fuller reference: `https://prysmnote.com/llms-full.txt`.
 - Task dates are local dates, not UTC timestamps. Use the user's local day when
   saying "today" or "tomorrow".
 - Deleting a task is destructive and needs explicit confirmation; marking a task
