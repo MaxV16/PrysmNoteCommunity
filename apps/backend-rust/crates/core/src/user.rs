@@ -69,13 +69,15 @@ pub async fn create_email_user(
 /// Mirrors `oauth.py::_getorcreate_user`: an existing row is linked to the
 /// provider (when it was previously email/password) and marked verified; a new
 /// row is created with no password hash. `name` is already trimmed/truncated by
-/// the caller.
+/// the caller. The second tuple item is `true` only when this call created the
+/// account, so the caller can emit the `signed_up` funnel event without
+/// double-counting returning users.
 pub async fn get_or_create_oauth_user(
     pool: &PgPool,
     email: &str,
     display_name: Option<&str>,
     provider: &str,
-) -> Result<User, sqlx::Error> {
+) -> Result<(User, bool), sqlx::Error> {
     if let Some(existing) = get_by_email(pool, email).await? {
         let sql = format!(
             "UPDATE users SET provider = COALESCE(provider, $2), email_verified = true \
@@ -86,7 +88,7 @@ pub async fn get_or_create_oauth_user(
             .bind(provider)
             .fetch_one(pool)
             .await?;
-        return Ok(row_to_user(&row));
+        return Ok((row_to_user(&row), false));
     }
 
     let sql = format!(
@@ -99,7 +101,7 @@ pub async fn get_or_create_oauth_user(
         .bind(provider)
         .fetch_one(pool)
         .await?;
-    Ok(row_to_user(&row))
+    Ok((row_to_user(&row), true))
 }
 
 /// Look up a user by id.

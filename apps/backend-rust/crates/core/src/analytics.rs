@@ -116,6 +116,44 @@ pub fn enqueue_event(
     true
 }
 
+/// Record a completed signup (email/password or OAuth). Best-effort: analytics
+/// must never affect account creation, so the queue result is ignored.
+pub fn record_signup(user_id: &str, method: &str) {
+    let _ = enqueue_event(
+        Some(user_id),
+        "signed_up",
+        Some(&json!({ "method": method })),
+        None,
+    );
+}
+
+/// Record a granted free trial. Call only when a trial is actually created or
+/// re-granted, never when an existing subscription is returned unchanged.
+pub fn record_trial_started(user_id: &str, tier: &str, days: i64) {
+    let _ = enqueue_event(
+        Some(user_id),
+        "trial_started",
+        Some(&json!({ "tier": tier, "days": days })),
+        None,
+    );
+}
+
+/// Record the transition to a paid subscription. Call only when the previous
+/// subscription was not already `active`, so renewals do not double-count.
+pub fn record_subscribed(user_id: &str, tier: &str, provider: &str, interval: &str, ai_mode: &str) {
+    let _ = enqueue_event(
+        Some(user_id),
+        "subscribed",
+        Some(&json!({
+            "tier": tier,
+            "provider": provider,
+            "interval": interval,
+            "ai_mode": ai_mode,
+        })),
+        None,
+    );
+}
+
 /// Drain the in-memory queue into `analytics_events`, returning how many events
 /// were written. Events are written in small batches, and a batch that fails is
 /// retried row by row so one bad event cannot discard the whole run.
@@ -399,6 +437,57 @@ mod tests {
 
         sqlx::query("DELETE FROM analytics_events WHERE event = $1")
             .bind(&event)
+            .execute(&state.pool)
+            .await
+            .expect("cleanup events");
+        sqlx::query("DELETE FROM users WHERE id = $1")
+            .bind(user.id)
+            .execute(&state.pool)
+            .await
+            .expect("cleanup user");
+    }
+
+    #[tokio::test]
+    async fn funnel_helpers_record_signup_trial_and_subscription() {
+        let Some(state) = live_state().await else {
+            return;
+        };
+        let email = format!("rust-funnel-{}@test.local", Uuid::new_v4());
+        let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
+            .await
+            .expect("create user");
+        let uid = user.id.to_string();
+
+        record_signup(&uid, "email");
+        record_trial_started(&uid, "individual_basic", 14);
+        record_subscribed(&uid, "individual_basic", "stripe", "month", "prysmai");
+
+        // Drain everything so the three funnel rows are definitely written.
+        for _ in 0..50 {
+            let flushed = flush_pending(&state.pool).await.expect("flush");
+            if flushed == 0 {
+                break;
+            }
+        }
+        let events: Vec<String> = sqlx::query_scalar(
+            "SELECT event FROM analytics_events WHERE user_id = $1 \
+             AND event IN ('signed_up','trial_started','subscribed') ORDER BY event",
+        )
+        .bind(user.id)
+        .fetch_all(&state.pool)
+        .await
+        .expect("events");
+        assert_eq!(
+            events,
+            vec![
+                "signed_up".to_string(),
+                "subscribed".to_string(),
+                "trial_started".to_string(),
+            ]
+        );
+
+        sqlx::query("DELETE FROM analytics_events WHERE user_id = $1")
+            .bind(user.id)
             .execute(&state.pool)
             .await
             .expect("cleanup events");

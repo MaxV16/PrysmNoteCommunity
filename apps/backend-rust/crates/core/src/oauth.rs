@@ -543,17 +543,19 @@ async fn callback(
     }
 
     let name = display_name(&identity.name, &email);
-    let user = match user::get_or_create_oauth_user(&state.pool, &email, name.as_deref(), &provider)
-        .await
-    {
-        Ok(user) => user,
-        Err(_) => {
-            return redirect(
-                StatusCode::TEMPORARY_REDIRECT,
-                &app_url(&state, "/login?error=sso_failed"),
-            );
-        }
-    };
+    let (user, created) =
+        match user::get_or_create_oauth_user(&state.pool, &email, name.as_deref(), &provider).await {
+            Ok(user) => user,
+            Err(_) => {
+                return redirect(
+                    StatusCode::TEMPORARY_REDIRECT,
+                    &app_url(&state, "/login?error=sso_failed"),
+                );
+            }
+        };
+    if created {
+        crate::analytics::record_signup(&user.id.to_string(), &provider);
+    }
 
     let mut response = match app_flow {
         Some("mobile") | Some("desktop") => {
@@ -1067,16 +1069,20 @@ mod tests {
         let pool = crate::db::connect(&url).await.expect("connect test db");
         let email = format!("rust-oauth-{}@test.local", Uuid::new_v4());
 
-        let first = user::get_or_create_oauth_user(&pool, &email, Some("Ada"), "google")
-            .await
-            .expect("first get_or_create");
+        let (first, first_created) =
+            user::get_or_create_oauth_user(&pool, &email, Some("Ada"), "google")
+                .await
+                .expect("first get_or_create");
+        assert!(first_created, "the first OAuth call creates the account");
         assert_eq!(first.provider.as_deref(), Some("google"));
         assert!(first.email_verified);
         assert_eq!(first.display_name.as_deref(), Some("Ada"));
 
-        let second = user::get_or_create_oauth_user(&pool, &email, Some("Grace"), "github")
-            .await
-            .expect("second get_or_create");
+        let (second, second_created) =
+            user::get_or_create_oauth_user(&pool, &email, Some("Grace"), "github")
+                .await
+                .expect("second get_or_create");
+        assert!(!second_created, "a returning OAuth user is not a new signup");
         assert_eq!(second.id, first.id);
         assert_eq!(second.provider.as_deref(), Some("google"));
         assert!(second.email_verified);

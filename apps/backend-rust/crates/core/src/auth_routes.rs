@@ -525,6 +525,9 @@ async fn register(
         .await
         .map_err(db_error)?;
 
+    // Funnel: record the completed signup. Best-effort and off the request path.
+    crate::analytics::record_signup(&created.id.to_string(), "email");
+
     // One-time welcome note, off the request path, no-op without a mailer.
     {
         let settings = state.settings.clone();
