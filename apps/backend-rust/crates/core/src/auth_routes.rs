@@ -849,9 +849,10 @@ async fn forgot_password(
         "{}/reset-password?token={}",
         state.settings.app_origin, token
     );
-    let body = format!(
-        "We received a request to reset the password for your Prysm Note account.\n\nOpen the link below to choose a new password (valid for 30 minutes):\n\n{reset_url}\n\nIf you didn't request this, you can safely ignore this email - your password won't change."
-    );
+    // Name the account in the body: the mail is sent to that address anyway, and an
+    // unnamed reset mail is indistinguishable from a phishing attempt.
+    let account_email = account.email.clone();
+    let body = reset_email_body(&account_email, &reset_url);
     let settings = state.settings.clone();
     let to = account.email.clone();
     tokio::spawn(async move {
@@ -865,6 +866,29 @@ async fn forgot_password(
         .await;
     });
     Ok(Json(json!({"status": "sent"})))
+}
+
+/// Body of the password-reset mail. Kept pure so the copy can be asserted without SMTP.
+fn reset_email_body(account_email: &str, reset_url: &str) -> String {
+    format!(
+        "We received a request to reset the password for the Prysm Note account {account_email}.\n\nOpen the link below to choose a new password (valid for 30 minutes):\n\n{reset_url}\n\nIf you didn't request this, you can safely ignore this email - your password won't change."
+    )
+}
+
+#[cfg(test)]
+mod reset_email_tests {
+    use super::reset_email_body;
+
+    #[test]
+    fn reset_mail_names_the_account_and_carries_the_link() {
+        let body = reset_email_body(
+            "play.review@prysmnote.com",
+            "https://prysmnote.com/reset-password?token=abc",
+        );
+        assert!(body.contains("play.review@prysmnote.com"));
+        assert!(body.contains("https://prysmnote.com/reset-password?token=abc"));
+        assert!(body.contains("If you didn't request this"));
+    }
 }
 
 async fn reset_password(
