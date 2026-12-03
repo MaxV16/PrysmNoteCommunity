@@ -69,6 +69,20 @@ function splitIndent(line: string): { indent: string; body: string } {
 }
 
 /**
+ * The run of non-whitespace characters under (or just after) the caret. A
+ * formatting button pressed with no selection uses it so the word at the caret
+ * is formatted immediately instead of inserting a placeholder that only lands
+ * once the user remembers to select text first.
+ */
+function wordAt(value: string, caret: number): { start: number; end: number } | null {
+  let start = caret;
+  let end = caret;
+  while (start > 0 && !/\s/.test(value[start - 1])) start -= 1;
+  while (end < value.length && !/\s/.test(value[end])) end += 1;
+  return start === end ? null : { start, end };
+}
+
+/**
  * Apply one markdown action to a textarea in place. Exported so the toolbar and
  * its tests share exactly one implementation. Inline actions wrap or unwrap the
  * selection (an empty selection inserts a placeholder), prefix actions add or
@@ -92,15 +106,39 @@ export function applyMarkdownAction(ta: HTMLTextAreaElement, action: MarkdownAct
     const before = inline.before;
     const after = inline.after;
     const single = before === "*";
-    const selected = value.slice(start, end);
+
+    let from = start;
+    let to = end;
+    let selected = value.slice(from, to);
+
+    if (start === end) {
+      // A caret sitting inside an empty marker pair (`**|**`) toggles it off.
+      if (
+        value.slice(from - before.length, from) === before &&
+        value.slice(to, to + after.length) === after &&
+        (!single || (value[from - before.length - 1] !== "*" && value[to + after.length] !== "*"))
+      ) {
+        replaceRange(ta, "", from - before.length, to + after.length);
+        return;
+      }
+      // No selection: act on the word under the caret. Previously a press with
+      // a bare caret only inserted a placeholder, which read as "the button
+      // does nothing until I select words".
+      const word = wordAt(value, from);
+      if (word) {
+        from = word.start;
+        to = word.end;
+        selected = value.slice(from, to);
+      }
+    }
 
     // Markers immediately surrounding the selection (adjacent outside).
     const beforeOk =
-      value.slice(start - before.length, start) === before &&
-      (!single || value[start - before.length - 1] !== "*");
+      value.slice(from - before.length, from) === before &&
+      (!single || value[from - before.length - 1] !== "*");
     const afterOk =
-      value.slice(end, end + after.length) === after &&
-      (!single || value[end + after.length] !== "*");
+      value.slice(to, to + after.length) === after &&
+      (!single || value[to + after.length] !== "*");
     // The selection itself is `before … after`.
     const selfWrapped =
       selected.length >= before.length + after.length &&
@@ -109,12 +147,8 @@ export function applyMarkdownAction(ta: HTMLTextAreaElement, action: MarkdownAct
       (!single || (!selected.startsWith("**") && !selected.endsWith("**")));
 
     if (selected.length === 0) {
-      if (beforeOk && afterOk) {
-        replaceRange(ta, "", start - before.length, end + after.length);
-        return;
-      }
       const inserted = `${before}${inline.placeholder}${after}`;
-      replaceRange(ta, inserted, start, end, {
+      replaceRange(ta, inserted, from, to, {
         from: before.length,
         to: before.length + inline.placeholder.length,
       });
@@ -122,7 +156,7 @@ export function applyMarkdownAction(ta: HTMLTextAreaElement, action: MarkdownAct
     }
 
     if (beforeOk && afterOk) {
-      replaceRange(ta, selected, start - before.length, end + after.length, {
+      replaceRange(ta, selected, from - before.length, to + after.length, {
         from: 0,
         to: selected.length,
       });
@@ -131,7 +165,7 @@ export function applyMarkdownAction(ta: HTMLTextAreaElement, action: MarkdownAct
 
     if (selfWrapped) {
       const inner = selected.slice(before.length, selected.length - after.length);
-      replaceRange(ta, inner, start, end, { from: 0, to: inner.length });
+      replaceRange(ta, inner, from, to, { from: 0, to: inner.length });
       return;
     }
 
@@ -140,15 +174,15 @@ export function applyMarkdownAction(ta: HTMLTextAreaElement, action: MarkdownAct
     const inner = selected.slice(lead.length, selected.length - trail.length);
     if (inner.length === 0) {
       const inserted = `${before}${inline.placeholder}${after}`;
-      replaceRange(ta, inserted, start, end, {
+      replaceRange(ta, inserted, from, to, {
         from: before.length,
         to: before.length + inline.placeholder.length,
       });
       return;
     }
     const inserted = `${lead}${before}${inner}${after}${trail}`;
-    const from = lead.length + before.length;
-    replaceRange(ta, inserted, start, end, { from, to: from + inner.length });
+    const offset = lead.length + before.length;
+    replaceRange(ta, inserted, from, to, { from: offset, to: offset + inner.length });
     return;
   }
 
@@ -164,10 +198,15 @@ export function applyMarkdownAction(ta: HTMLTextAreaElement, action: MarkdownAct
   }
 
   if (action === "link") {
-    const label = (value.slice(start, end) || "link text").replace(/\]/g, "\\]");
+    const selection = value.slice(start, end);
+    const word = selection.length === 0 ? wordAt(value, start) : null;
+    const from = word ? word.start : start;
+    const to = word ? word.end : end;
+    const labelSource = selection || (word ? value.slice(word.start, word.end) : "");
+    const label = (labelSource || "link text").replace(/\]/g, "\\]");
     const inserted = `[${label}](url)`;
     const urlStart = inserted.length - 4;
-    replaceRange(ta, inserted, start, end, { from: urlStart, to: urlStart + 3 });
+    replaceRange(ta, inserted, from, to, { from: urlStart, to: urlStart + 3 });
     return;
   }
 
@@ -177,24 +216,58 @@ export function applyMarkdownAction(ta: HTMLTextAreaElement, action: MarkdownAct
     const lineStart = value.lastIndexOf("\n", start - 1) + 1;
     let lineEnd = value.indexOf("\n", end);
     if (lineEnd === -1) lineEnd = value.length;
-    const lines = value.slice(lineStart, lineEnd).split("\n");
+    const block = value.slice(lineStart, lineEnd);
+    const lines = block.split("\n");
     const nonEmpty = lines.filter((l) => l.trim() !== "");
     const allActive = nonEmpty.length > 0 && nonEmpty.every((l) => marker.test(l));
+
+    // Where the caret sits inside the block, so a caret-only press leaves it in
+    // place (after the inserted marker) instead of selecting the whole line.
+    const caretIndex = start - lineStart;
+    const beforeCaret = block.slice(0, caretIndex);
+    const caretLine = beforeCaret.split("\n").length - 1;
+    const caretColumn = caretIndex - (beforeCaret.lastIndexOf("\n") + 1);
+
     let counter = 0;
-    const next = lines
-      .map((line) => {
-        if (line.trim() === "") return line;
-        const { indent, body } = splitIndent(line);
-        if (allActive) return indent + body.replace(marker, "");
+    let caret: number | null = start === end ? 0 : null;
+    const next = lines.map((line, index) => {
+      const { indent, body } = splitIndent(line);
+      let updated: string;
+      if (line.trim() === "") {
+        // An empty line still receives its marker: a blank description used to
+        // swallow the press entirely, so the button looked dead until text was
+        // typed or selected.
+        if (allActive) {
+          updated = line;
+        } else if (action === "numbered") {
+          counter += 1;
+          updated = `${indent}${counter}. `;
+        } else {
+          updated = `${indent}${prefix}`;
+        }
+      } else if (allActive) {
+        updated = indent + body.replace(marker, "");
+      } else {
         const cleaned = body.replace(ANY_MARKER, "");
         if (action === "numbered") {
           counter += 1;
-          return `${indent}${counter}. ${cleaned}`;
+          updated = `${indent}${counter}. ${cleaned}`;
+        } else {
+          updated = `${indent}${prefix}${cleaned}`;
         }
-        return `${indent}${prefix}${cleaned}`;
-      })
-      .join("\n");
-    replaceRange(ta, next, lineStart, lineEnd, { from: 0, to: next.length });
+      }
+      if (caret !== null && index === caretLine) {
+        caret = caretColumn + (updated.length - line.length);
+      }
+      return updated;
+    });
+    const joined = next.join("\n");
+    if (caret !== null) {
+      const target = Math.max(0, Math.min(joined.length, caret));
+      replaceRange(ta, joined, lineStart, lineEnd, { from: target, to: target });
+    } else {
+      replaceRange(ta, joined, lineStart, lineEnd, { from: 0, to: joined.length });
+    }
   }
 }
 

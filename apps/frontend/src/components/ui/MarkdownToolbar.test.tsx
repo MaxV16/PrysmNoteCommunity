@@ -109,6 +109,47 @@ describe("applyMarkdownAction", () => {
     expect(ta.value).toBe("- one\n- two");
     expect([ta.selectionStart, ta.selectionEnd]).toEqual([0, 11]);
   });
+
+  it("formats the word under the caret when nothing is selected", () => {
+    const ta = makeTextarea("say hello now", 6, 6);
+    applyMarkdownAction(ta, "bold");
+    expect(ta.value).toBe("say **hello** now");
+    expect(ta.value.slice(ta.selectionStart, ta.selectionEnd)).toBe("hello");
+  });
+
+  it("unwraps the word under the caret when it is already bold", () => {
+    const ta = makeTextarea("say **hello** now", 8, 8);
+    applyMarkdownAction(ta, "bold");
+    expect(ta.value).toBe("say hello now");
+  });
+
+  it("inserts a checklist marker on an empty line instead of doing nothing", () => {
+    const ta = makeTextarea("", 0, 0);
+    applyMarkdownAction(ta, "checklist");
+    expect(ta.value).toBe("- [ ] ");
+    expect([ta.selectionStart, ta.selectionEnd]).toEqual([6, 6]);
+  });
+
+  it("marks an empty line in the middle of a note", () => {
+    const ta = makeTextarea("first\n\nthird", 6, 6);
+    applyMarkdownAction(ta, "bullet");
+    expect(ta.value).toBe("first\n- \nthird");
+    expect([ta.selectionStart, ta.selectionEnd]).toEqual([8, 8]);
+  });
+
+  it("keeps a bare caret in place and does not select the whole line", () => {
+    const ta = makeTextarea("- [ ] buy milk", 14, 14);
+    applyMarkdownAction(ta, "checklist");
+    expect(ta.value).toBe("buy milk");
+    expect([ta.selectionStart, ta.selectionEnd]).toEqual([8, 8]);
+  });
+
+  it("uses the word under the caret as a link label", () => {
+    const ta = makeTextarea("visit docs today", 7, 7);
+    applyMarkdownAction(ta, "link");
+    expect(ta.value).toBe("visit [docs](url) today");
+    expect(ta.value.slice(ta.selectionStart, ta.selectionEnd)).toBe("url");
+  });
 });
 
 function Harness() {
@@ -129,6 +170,18 @@ describe("MarkdownToolbar", () => {
     const ta = screen.getByLabelText("draft") as HTMLTextAreaElement;
     fireEvent.change(ta, { target: { value: "hello world" } });
     ta.setSelectionRange(0, 5);
+
+    await user.click(screen.getByRole("button", { name: "Bold" }));
+
+    expect(ta.value).toBe("**hello** world");
+  });
+
+  it("formats the word at the caret when nothing is selected", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const ta = screen.getByLabelText("draft") as HTMLTextAreaElement;
+    fireEvent.change(ta, { target: { value: "hello world" } });
+    ta.setSelectionRange(0, 0);
 
     await user.click(screen.getByRole("button", { name: "Bold" }));
 
