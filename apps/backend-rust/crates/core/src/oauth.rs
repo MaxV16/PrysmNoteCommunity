@@ -687,7 +687,7 @@ struct MobileClaims {
 fn decode_mobile_code(secret: &str, code: &str) -> Option<MobileClaims> {
     let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
     validation.set_required_spec_claims(&["exp"]);
-    let key = jsonwebtoken::DecodingKey::from_secret(secret.as_bytes());
+    let key = jsonwebtoken::DecodingKey::from_secret(secret.as_bytes()).ok()?;
     jsonwebtoken::decode::<MobileClaims>(code, &key, &validation)
         .ok()
         .map(|data| data.claims)

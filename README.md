@@ -44,7 +44,7 @@ docker-compose up
 
 ### Option 3: Local Development
 
-**Prerequisites:** Node.js 20+, Rust 1.83+, PostgreSQL 16 with pgvector
+**Prerequisites:** Node.js 20+, Rust 1.88+, PostgreSQL 16 with pgvector
 
 ```bash
 # 1. Setup

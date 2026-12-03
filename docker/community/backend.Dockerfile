@@ -4,7 +4,7 @@
 # `scripts/strip-community.sh` (no `ee/`, no `crates/ee`). The community build
 # compiles with --no-default-features so the proprietary `prysm-ee` crate is not
 # linked in; `scripts/build-community-images.sh` prepares that tree for you.
-FROM rust:1.83-slim-bookworm AS builder
+FROM rust:1.99-slim-bookworm AS builder
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends pkg-config libssl-dev \

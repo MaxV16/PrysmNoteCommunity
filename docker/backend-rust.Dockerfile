@@ -1,7 +1,7 @@
 # Development image for the Rust backend (prysm-server). The production image
 # lives under deploy/ (private); this one ships with the open-core repo so the
 # community dev stack (`docker compose up`) can run its backend.
-FROM rust:1.83-slim-bookworm AS builder
+FROM rust:1.99-slim-bookworm AS builder
 RUN apt-get update \
     && apt-get install -y --no-install-recommends pkg-config libssl-dev \
     && rm -rf /var/lib/apt/lists/*

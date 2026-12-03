@@ -30,12 +30,9 @@ pub fn create_app_login_code(secret: &str, user_id: &str) -> Result<String, Stri
         token_type: "mobile_oauth".to_string(),
         jti: Uuid::new_v4().to_string(),
     };
-    jsonwebtoken::encode(
-        &Header::new(Algorithm::HS256),
-        &claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
-    )
-    .map_err(|err| err.to_string())
+    let key = EncodingKey::from_secret(secret.as_bytes()).map_err(|err| err.to_string())?;
+    jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &key)
+        .map_err(|err| err.to_string())
 }
 
 /// Validate the `nonce` shape the desktop app sends (`[A-Za-z0-9_-]{1,64}`).
@@ -67,7 +64,7 @@ mod tests {
         let token = create_app_login_code(secret, "user-1").unwrap();
         let data = jsonwebtoken::decode::<Decoded>(
             &token,
-            &DecodingKey::from_secret(secret.as_bytes()),
+            &DecodingKey::from_secret(secret.as_bytes()).unwrap(),
             &Validation::new(Algorithm::HS256),
         )
         .unwrap();

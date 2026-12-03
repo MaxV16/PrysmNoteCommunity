@@ -40,12 +40,9 @@ pub struct Claims {
 
 /// Sign an arbitrary claim set with HS256.
 pub fn encode(secret: &str, claims: &Claims) -> Result<String, String> {
-    jsonwebtoken::encode(
-        &Header::new(Algorithm::HS256),
-        claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
-    )
-    .map_err(|err| err.to_string())
+    let key = EncodingKey::from_secret(secret.as_bytes()).map_err(|err| err.to_string())?;
+    jsonwebtoken::encode(&Header::new(Algorithm::HS256), claims, &key)
+        .map_err(|err| err.to_string())
 }
 
 /// Mint an access token for `user_id` at `token_version`.
@@ -98,13 +95,10 @@ pub fn encode_refresh_with_family(
 pub fn decode(secret: &str, token: &str) -> Result<Claims, String> {
     let mut validation = Validation::new(Algorithm::HS256);
     validation.leeway = 0;
-    jsonwebtoken::decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &validation,
-    )
-    .map(|data| data.claims)
-    .map_err(|err| err.to_string())
+    let key = DecodingKey::from_secret(secret.as_bytes()).map_err(|err| err.to_string())?;
+    jsonwebtoken::decode::<Claims>(token, &key, &validation)
+        .map(|data| data.claims)
+        .map_err(|err| err.to_string())
 }
 
 /// Claims for the email/side-path tokens: verify, reset and mobile_oauth.
@@ -146,25 +140,19 @@ pub fn encode_extra(
 
 /// Sign an explicit [`ExtraClaims`] set (used when a caller needs a fixed exp).
 pub fn encode_extra_claims(secret: &str, claims: &ExtraClaims) -> Result<String, String> {
-    jsonwebtoken::encode(
-        &Header::new(Algorithm::HS256),
-        claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
-    )
-    .map_err(|err| err.to_string())
+    let key = EncodingKey::from_secret(secret.as_bytes()).map_err(|err| err.to_string())?;
+    jsonwebtoken::encode(&Header::new(Algorithm::HS256), claims, &key)
+        .map_err(|err| err.to_string())
 }
 
 /// Verify a verify/reset/mobile token and return its claims.
 pub fn decode_extra(secret: &str, token: &str) -> Result<ExtraClaims, String> {
     let mut validation = Validation::new(Algorithm::HS256);
     validation.leeway = 0;
-    jsonwebtoken::decode::<ExtraClaims>(
-        token,
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &validation,
-    )
-    .map(|data| data.claims)
-    .map_err(|err| err.to_string())
+    let key = DecodingKey::from_secret(secret.as_bytes()).map_err(|err| err.to_string())?;
+    jsonwebtoken::decode::<ExtraClaims>(token, &key, &validation)
+        .map(|data| data.claims)
+        .map_err(|err| err.to_string())
 }
 
 #[cfg(test)]
