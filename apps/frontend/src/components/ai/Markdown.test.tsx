@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { StrictMode } from "react";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import { Markdown } from "./Markdown";
 
@@ -41,6 +42,24 @@ describe("Markdown task list checkboxes", () => {
     const box = screen.getAllByRole("checkbox")[0] as HTMLInputElement;
     fireEvent.click(box);
     expect(box.checked).toBe(true);
+  });
+
+  it("maps each checkbox to its own line when React renders the tree twice", () => {
+    // Development StrictMode (and a Suspense retry) invokes the render twice.
+    // The old ordinal counter advanced on the duplicate render, so the first
+    // checkbox lost its line and rendered disabled.
+    const onToggleChecklist = vi.fn();
+    render(
+      <StrictMode>
+        <Markdown onToggleChecklist={onToggleChecklist}>{"- [ ] one\n\n- [ ] two"}</Markdown>
+      </StrictMode>
+    );
+
+    const boxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes.map((box) => box.disabled)).toEqual([false, false]);
+
+    fireEvent.click(boxes[1]);
+    expect(onToggleChecklist).toHaveBeenCalledWith(2, true);
   });
 });
 

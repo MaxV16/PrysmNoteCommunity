@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { createContext, useEffect, useRef, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
@@ -9,7 +9,7 @@ import {
   protectDateLineBreaks,
   stripTextToolCalls,
 } from "@/lib/ai-format";
-import { taskListLineIndexes } from "@/lib/markdown-task-list";
+import { isTaskListLine } from "@/lib/markdown-task-list";
 
 // Module constants: react-markdown rebuilds its whole unified processor when the
 // options object identity changes. Recreating these literals inside the component
@@ -17,6 +17,17 @@ import { taskListLineIndexes } from "@/lib/markdown-task-list";
 const REMARK_PLUGINS = [remarkGfm, remarkBreaks];
 const DATA_URL_TRANSFORM = (url: string) =>
   url.startsWith("data:image/") ? url : defaultUrlTransform(url);
+
+/**
+ * Source line (0-based) of the task list item the current `<li>` came from.
+ *
+ * The checkbox has to be mapped back to its markdown line. Counting rendered
+ * checkboxes into `taskListLineIndexes` looked equivalent but is not: React can
+ * render the same component twice (StrictMode in development, a Suspense
+ * retry), which advanced the counter and left the first checkbox with no line.
+ * The node position is stable, so it is the source of truth.
+ */
+const ChecklistLine = createContext<number | null>(null);
 
 // Thin, theme-aware wrapper around react-markdown. Renders markdown produced
 // by AI replies safely (react-markdown never injects raw HTML). Sloppy model
@@ -209,7 +220,7 @@ export function Markdown({
   const source = ai
     ? protectDateLineBreaks(normalizeAssistantMarkdown(stripTextToolCalls(children)))
     : protectDateLineBreaks(children);
-  const taskLines = taskListLineIndexes(source);
+  const sourceLines = source.split("\n");
   // Optimistic checkbox state so a tick shows immediately instead of snapping
   // back while the description PATCH is in flight. Cleared whenever the source
   // changes (the parent saved a new version, or the task switched).
@@ -217,48 +228,80 @@ export function Markdown({
   useEffect(() => {
     setOptimistic({});
   }, [children]);
-  let checkboxOrdinal = 0;
   return (
     <div className="markdown-body">
       <ReactMarkdown
         remarkPlugins={REMARK_PLUGINS}
         urlTransform={DATA_URL_TRANSFORM}
         components={{
+          li({ node, children, ...props }) {
+            // A task list item's line is where its marker sits in the source.
+            const line = node?.position?.start.line;
+            const index = typeof line === "number" ? line - 1 : null;
+            const taskLine =
+              index !== null && isTaskListLine(sourceLines[index] ?? "") ? index : null;
+            return (
+              <li {...props}>
+                {taskLine !== null ? (
+                  <ChecklistLine.Provider value={taskLine}>{children}</ChecklistLine.Provider>
+                ) : (
+                  children
+                )}
+              </li>
+            );
+          },
           input({ type, checked, disabled, className }) {
             if (type !== "checkbox") {
               return (
                 <input type={type} checked={!!checked} disabled={disabled} className={className} />
               );
             }
-            const lineIndex = taskLines[checkboxOrdinal];
-            checkboxOrdinal += 1;
-            const interactive = onToggleChecklist !== undefined && lineIndex !== undefined;
-            const isChecked =
-              lineIndex !== undefined ? optimistic[lineIndex] ?? !!checked : !!checked;
+            // A render prop keeps this out of hook rules: react-markdown calls
+            // the entry as a plain function, not a component.
             return (
-              <input
-                type="checkbox"
-                checked={isChecked}
-                disabled={!interactive}
-                readOnly={!interactive}
-                aria-label={isChecked ? "Mark checklist item not done" : "Mark checklist item done"}
-                onClick={(e) => {
-                  // The description is wrapped in a click-to-edit container, so a
-                  // checkbox click must not bubble up and open the editor.
-                  if (interactive) e.stopPropagation();
+              <ChecklistLine.Consumer>
+                {(lineIndex) => {
+                  if (lineIndex === null) {
+                    return (
+                      <input
+                        type={type}
+                        checked={!!checked}
+                        disabled={disabled}
+                        className={className}
+                      />
+                    );
+                  }
+                  const interactive = onToggleChecklist !== undefined;
+                  const isChecked = optimistic[lineIndex] ?? !!checked;
+                  return (
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      disabled={!interactive}
+                      readOnly={!interactive}
+                      aria-label={
+                        isChecked ? "Mark checklist item not done" : "Mark checklist item done"
+                      }
+                      onClick={(e) => {
+                        // The description is wrapped in a click-to-edit container, so a
+                        // checkbox click must not bubble up and open the editor.
+                        if (interactive) e.stopPropagation();
+                      }}
+                      onChange={(e) => {
+                        if (!onToggleChecklist) return;
+                        const next = e.target.checked;
+                        setOptimistic((prev) => ({ ...prev, [lineIndex]: next }));
+                        onToggleChecklist(lineIndex, next);
+                      }}
+                      className={
+                        interactive
+                          ? "task-list-checkbox cursor-pointer accent-[var(--accent)]"
+                          : "task-list-checkbox"
+                      }
+                    />
+                  );
                 }}
-                onChange={(e) => {
-                  if (lineIndex === undefined || !onToggleChecklist) return;
-                  const next = e.target.checked;
-                  setOptimistic((prev) => ({ ...prev, [lineIndex]: next }));
-                  onToggleChecklist(lineIndex, next);
-                }}
-                className={
-                  interactive
-                    ? "task-list-checkbox cursor-pointer accent-[var(--accent)]"
-                    : "task-list-checkbox"
-                }
-              />
+              </ChecklistLine.Consumer>
             );
           },
           img({ src, alt, title }) {
