@@ -150,12 +150,12 @@ export function DesktopTitlebar() {
     return () => document.body.classList.remove("desktop-shell");
   }, [show]);
 
-  // Windows/Linux: paint the native title-bar overlay with the active theme's
+  // Windows/Linux with the native overlay only: paint it with the active theme's
   // surface/text colors, so a light theme does not show a dark strip behind the
-  // OS-drawn window buttons. Re-runs whenever the theme swaps (the app sets
-  // `data-theme` on <html>).
+  // OS-drawn window buttons. Skipped when the renderer draws its own controls.
   useEffect(() => {
-    if (!show || bridge?.platform === "darwin" || !bridge?.setTitleBarOverlay) return;
+    if (!show || bridge?.platform === "darwin" || !nativeControls) return;
+    if (!bridge?.setTitleBarOverlay) return;
     const push = () => {
       const styles = getComputedStyle(document.documentElement);
       const color = normalizeHex(styles.getPropertyValue("--bg-surface"));
