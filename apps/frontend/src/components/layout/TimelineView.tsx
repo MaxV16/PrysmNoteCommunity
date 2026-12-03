@@ -1250,7 +1250,7 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
         </svg>
         <span className="text-lg font-bold text-primary mr-2 hidden max-w-[10rem] shrink-0 truncate md:block">{viewModeLabel}</span>
 
-        {(filterBadge || selectedTagId || searchQuery) && (
+        {(filterBadge || selectedTagId || (searchQuery && !searchOpen)) && (
           <span className="inline-flex max-w-[26vw] min-w-0 shrink items-center gap-1 rounded bg-accent/15 px-2 py-0.5 text-[10px] text-accent lg:max-w-[24rem]">
             <span className="truncate">
               {[
@@ -1301,7 +1301,7 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
             placeholder="Search… (⌘F)"
             className={`h-8 shrink overflow-hidden rounded-lg border text-xs text-primary outline-none transition-all duration-200 placeholder:text-muted focus:border-accent ${
               searchOpen
-                ? "w-36 border-border bg-elevated px-2.5 sm:w-44 lg:w-56"
+                ? "w-36 border-border bg-elevated px-2.5 lg:w-56"
                 : "w-0 border-0 bg-transparent p-0 opacity-0"
             }`}
           />
