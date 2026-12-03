@@ -20,6 +20,14 @@ export interface DesktopReminder {
 export interface DesktopBridge {
   platform: string;
   isDesktop: boolean;
+  /**
+   * Which titlebar the installed shell provides. "native" means the OS frame
+   * draws its own caption buttons and the app must not add a strip; "inset" is
+   * macOS with traffic lights over a drag pad; "overlay" is an older build using
+   * titleBarOverlay, where the app draws the 38px strip around the OS buttons.
+   * Absent on shells older than 0.1.19, which all used the overlay.
+   */
+  titleBarMode?: "native" | "inset" | "overlay";
   minimize: () => void;
   maximizeToggle: () => void;
   close: () => void;

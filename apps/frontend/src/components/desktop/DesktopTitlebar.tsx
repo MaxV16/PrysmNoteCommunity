@@ -111,6 +111,8 @@ function WindowControls() {
 export function DesktopTitlebar() {
   const pathname = usePathname();
   const bridge = getDesktopBridge();
+  const titleBarMode = bridge?.titleBarMode ?? "overlay";
+  const nativeFrame = titleBarMode === "native";
   const [mounted, setMounted] = useState(false);
   const [nativeControls, setNativeControls] = useState(true);
   const [hasAppShell, setHasAppShell] = useState(false);
@@ -137,7 +139,11 @@ export function DesktopTitlebar() {
   }, []);
 
   const show = Boolean(
-    bridge && mounted && hasAppShell && !(pathname && NON_APP_ROUTE.test(pathname))
+    bridge &&
+      mounted &&
+      hasAppShell &&
+      !nativeFrame &&
+      !(pathname && NON_APP_ROUTE.test(pathname))
   );
   const inAppControls = Boolean(bridge && bridge.platform !== "darwin" && !nativeControls);
 

@@ -10,10 +10,14 @@ vi.mock("@/lib/desktop-bridge", async (importOriginal) => {
   return { ...actual, hasWindowControlsOverlay: vi.fn(() => false) };
 });
 
-function installBridge(platform: string) {
+function installBridge(
+  platform: string,
+  titleBarMode?: "native" | "inset" | "overlay"
+) {
   (window as unknown as { prysmDesktop?: unknown }).prysmDesktop = {
     platform,
     isDesktop: true,
+    ...(titleBarMode ? { titleBarMode } : {}),
     minimize: vi.fn(),
     maximizeToggle: vi.fn(),
     close: vi.fn(),
@@ -58,6 +62,19 @@ describe("DesktopTitlebar window controls", () => {
     installBridge("win32");
     renderWithShell();
     await waitFor(() => expect(screen.getByText("Prysm Note")).toBeInTheDocument());
+    expect(screen.queryByLabelText("Minimize")).toBeNull();
+    expect(screen.queryByLabelText("Close")).toBeNull();
+  });
+
+  it("draws nothing when the shell provides the native OS frame", async () => {
+    // Windows/Linux shells from 0.1.19 use a real frame: the OS owns the
+    // caption buttons, so the app must not add a strip or HTML controls.
+    (bridge.hasWindowControlsOverlay as Mock).mockReturnValue(false);
+    installBridge("win32", "native");
+    renderWithShell();
+    await waitFor(() => expect(document.querySelector("[data-app-shell]")).not.toBeNull());
+    expect(document.body.classList.contains("desktop-shell")).toBe(false);
+    expect(screen.queryByText("Prysm Note")).toBeNull();
     expect(screen.queryByLabelText("Minimize")).toBeNull();
     expect(screen.queryByLabelText("Close")).toBeNull();
   });
