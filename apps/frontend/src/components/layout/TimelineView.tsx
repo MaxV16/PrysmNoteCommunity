@@ -1248,10 +1248,10 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
           <line x1="8" y1="2" x2="8" y2="6"/>
           <line x1="3" y1="10" x2="21" y2="10"/>
         </svg>
-        <span className="text-lg font-bold text-primary mr-2 hidden md:block shrink-0">{viewModeLabel}</span>
+        <span className="text-lg font-bold text-primary mr-2 hidden max-w-[10rem] shrink-0 truncate md:block">{viewModeLabel}</span>
 
         {(filterBadge || selectedTagId || searchQuery) && (
-          <span className="inline-flex max-w-[30vw] items-center gap-1 rounded bg-accent/15 px-2 py-0.5 text-[10px] text-accent shrink-0 sm:max-w-none">
+          <span className="inline-flex max-w-[26vw] items-center gap-1 rounded bg-accent/15 px-2 py-0.5 text-[10px] text-accent shrink-0 lg:max-w-[24rem]">
             <span className="truncate">
               {[
                 filterBadge,
@@ -1337,7 +1337,7 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
             </button>
-            <span className="mx-1 hidden text-[11px] font-medium text-muted sm:inline sm:text-xs">{monthLabel}</span>
+            <span className="mx-1 hidden text-[11px] font-medium text-muted xl:inline xl:text-xs">{monthLabel}</span>
           </div>
         )}
 
@@ -1346,7 +1346,7 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
             scroll horizontally. The middle button resets to 100%. */}
         {safeMode === "timeline" && (
           <div
-            className="hidden shrink-0 items-center gap-0.5 rounded-full bg-elevated p-0.5 sm:flex"
+            className="hidden shrink-0 items-center gap-0.5 rounded-full bg-elevated p-0.5 lg:flex"
             data-testid="timeline-zoom"
           >
             <button
