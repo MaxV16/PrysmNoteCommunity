@@ -1232,7 +1232,7 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
       {/* Toolbar - a single non-wrapping row. The controls a phone needs most
           stay inline; every secondary action lives in the always-present
           "More" menu so nothing ever stacks or clips at any width. */}
-      <div className="flex flex-nowrap items-center gap-x-1.5 overflow-x-auto border-b border-border bg-surface px-2 py-2 shrink-0 [scrollbar-width:none] max-[359px]:flex-wrap max-[359px]:gap-y-1.5 sm:gap-x-3 sm:px-3" data-testid="timeline-toolbar">
+      <div className="flex flex-nowrap items-center gap-x-1.5 overflow-x-auto border-b border-border bg-surface px-2 py-2 shrink-0 [scrollbar-width:none] max-[359px]:flex-wrap max-[359px]:gap-y-1.5 lg:gap-x-3 sm:px-3" data-testid="timeline-toolbar">
         {onOpenSidebar && (
           <button
             onClick={onOpenSidebar}
@@ -1251,7 +1251,7 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
         <span className="text-lg font-bold text-primary mr-2 hidden max-w-[10rem] shrink-0 truncate md:block">{viewModeLabel}</span>
 
         {(filterBadge || selectedTagId || searchQuery) && (
-          <span className="inline-flex max-w-[26vw] items-center gap-1 rounded bg-accent/15 px-2 py-0.5 text-[10px] text-accent shrink-0 lg:max-w-[24rem]">
+          <span className="inline-flex max-w-[26vw] min-w-0 shrink items-center gap-1 rounded bg-accent/15 px-2 py-0.5 text-[10px] text-accent lg:max-w-[24rem]">
             <span className="truncate">
               {[
                 filterBadge,
