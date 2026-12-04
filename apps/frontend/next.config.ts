@@ -70,6 +70,8 @@ const nextConfig: NextConfig = {
               // request to https - mirrors the backend middleware harden.
               ...(isProd ? ["upgrade-insecure-requests"] : []),
               "frame-ancestors 'none'",
+              "frame-src 'none'",
+              "object-src 'none'",
               "base-uri 'self'",
               "form-action 'self'",
             ].join("; "),

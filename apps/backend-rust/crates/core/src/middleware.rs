@@ -331,7 +331,7 @@ pub async fn security_headers(State(state): State<AppState>, req: Request, next:
     let csp = format!(
         "default-src 'self'; {script_src}style-src 'self' 'unsafe-inline'; \
 img-src 'self' data: https://image.tmdb.org https://www.themoviedb.org; \
-connect-src {connect_src}; frame-ancestors 'none'; base-uri 'self'; form-action 'self';{}",
+connect-src {connect_src}; frame-ancestors 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self';{}",
         if production {
             " upgrade-insecure-requests;"
         } else {

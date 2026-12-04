@@ -195,7 +195,7 @@ fn cose_alg_value(alg: COSEAlgorithm) -> i128 {
     match alg {
         COSEAlgorithm::ES256 => -7,
         COSEAlgorithm::ES384 => -35,
-        COSEAlgorithm::ES512 => -36,
+        COSEAlgorithm::ES521 => -36,
         COSEAlgorithm::RS256 => -257,
         COSEAlgorithm::RS384 => -258,
         COSEAlgorithm::RS512 => -259,
@@ -231,11 +231,11 @@ fn cose_key_to_cbor(key: &COSEKey) -> Result<Vec<u8>, ApiError> {
             );
             map.insert(
                 serde_cbor::Value::Integer(-2),
-                serde_cbor::Value::Bytes(ec.x.as_ref().to_vec()),
+                serde_cbor::Value::Bytes(ec.x.clone()),
             );
             map.insert(
                 serde_cbor::Value::Integer(-3),
-                serde_cbor::Value::Bytes(ec.y.as_ref().to_vec()),
+                serde_cbor::Value::Bytes(ec.y.clone()),
             );
         }
         COSEKeyType::RSA(rsa) => {
@@ -246,7 +246,7 @@ fn cose_key_to_cbor(key: &COSEKey) -> Result<Vec<u8>, ApiError> {
             );
             map.insert(
                 serde_cbor::Value::Integer(-1),
-                serde_cbor::Value::Bytes(rsa.n.as_ref().to_vec()),
+                serde_cbor::Value::Bytes(rsa.n.clone()),
             );
             map.insert(
                 serde_cbor::Value::Integer(-2),
@@ -269,7 +269,7 @@ fn cose_key_to_cbor(key: &COSEKey) -> Result<Vec<u8>, ApiError> {
             );
             map.insert(
                 serde_cbor::Value::Integer(-2),
-                serde_cbor::Value::Bytes(okp.x.as_ref().to_vec()),
+                serde_cbor::Value::Bytes(okp.x.clone()),
             );
         }
     }
@@ -441,7 +441,7 @@ async fn register_verify(
         }
     };
 
-    let raw_attestation = credential.response.attestation_object.as_ref().to_vec();
+    let raw_attestation = credential.response.attestation_object.clone();
     let transports: Option<String> = credential
         .response
         .transports
