@@ -102,7 +102,7 @@ pub async fn store_tokens(
     let enc_access =
         encrypt_token(key, access_token).map_err(|_| sqlx::Error::Protocol("encrypt".into()))?;
     let existing: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM user_tokens WHERE user_id = $1 AND provider = $2")
+        sql_query_scalar_infer!("SELECT id FROM user_tokens WHERE user_id = $1 AND provider = $2")
             .bind(user_id)
             .bind(PROVIDER)
             .fetch_optional(&mut *conn)
@@ -114,7 +114,7 @@ pub async fn store_tokens(
             }
             None => None,
         };
-        sqlx::query(
+        sql_query!(
             "UPDATE user_tokens SET access_token = $1, \
              refresh_token = COALESCE($2, refresh_token), expiry = $3, updated_at = now() \
              WHERE id = $4",
@@ -133,7 +133,7 @@ pub async fn store_tokens(
             None => None,
         };
         let scopes = GOOGLE_CALENDAR_SCOPES.join(" ");
-        sqlx::query(
+        sql_query!(
             "INSERT INTO user_tokens \
              (user_id, provider, access_token, refresh_token, token_uri, scopes, expiry) \
              VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -157,7 +157,7 @@ pub async fn get_stored_tokens(
     key: &str,
     user_id: Uuid,
 ) -> Result<Option<(String, String)>, sqlx::Error> {
-    let row = sqlx::query(
+    let row = sql_query!(
         "SELECT access_token, refresh_token FROM user_tokens \
          WHERE user_id = $1 AND provider = $2",
     )
@@ -186,7 +186,7 @@ async fn get_pref(
     user_id: Uuid,
     key: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
-    sqlx::query_scalar("SELECT value FROM user_preferences WHERE user_id = $1 AND key = $2")
+    sql_query_scalar_infer!("SELECT value FROM user_preferences WHERE user_id = $1 AND key = $2")
         .bind(user_id)
         .bind(key)
         .fetch_optional(&mut *conn)
@@ -270,7 +270,7 @@ async fn upsert_pref(
     key: &str,
     value: Value,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    sql_query!(
         "INSERT INTO user_preferences (user_id, key, value) VALUES ($1, $2, $3) \
          ON CONFLICT (user_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
     )
@@ -646,7 +646,7 @@ pub async fn pull_and_import_events(
         let Some(google_event_id) = item.get("id").and_then(|v| v.as_str()) else {
             continue;
         };
-        let exists: Option<Uuid> = sqlx::query_scalar(
+        let exists: Option<Uuid> = sql_query_scalar_infer!(
             "SELECT id FROM calendar_events WHERE user_id = $1 AND google_event_id = $2 \
              AND calendar_id = $3",
         )
@@ -669,7 +669,7 @@ pub async fn pull_and_import_events(
             .unwrap_or("");
         let start_date = google_event_date(item.get("start"));
         let due_date = google_event_date(item.get("end"));
-        let task_id: Result<Uuid, _> = sqlx::query_scalar(
+        let task_id: Result<Uuid, _> = sql_query_scalar_infer!(
             "INSERT INTO tasks (user_id, title, description, status, priority, is_all_day, \
              is_archived, start_date, due_date) \
              VALUES ($1, $2, $3, 'todo'::task_status, 3, false, false, $4, $5) RETURNING id",
@@ -682,7 +682,7 @@ pub async fn pull_and_import_events(
         .fetch_one(&mut *tx)
         .await;
         let Ok(task_id) = task_id else { continue };
-        let insert_event = sqlx::query(
+        let insert_event = sql_query!(
             "INSERT INTO calendar_events \
              (user_id, task_id, google_event_id, calendar_id, sync_action) \
              VALUES ($1, $2, $3, $4, 'pull')",
@@ -763,7 +763,7 @@ pub async fn sync_all_tasks_tracked(
         if crate::db::set_rls_user(&mut *tx, user_id, "").await.is_err() {
             return empty();
         }
-        let rows = match sqlx::query(&sql)
+        let rows = match sql_query!(&sql)
             .bind(user_id)
             .bind(MAX_SYNC_TASKS)
             .fetch_all(&mut *tx)
@@ -838,7 +838,7 @@ async fn load_push_event_ids(
     if crate::db::set_rls_user(&mut *tx, user_id, "").await.is_err() {
         return HashMap::new();
     }
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT task_id, google_event_id FROM calendar_events \
          WHERE user_id = $1 AND sync_action = 'push' AND task_id = ANY($2)",
     )
@@ -875,7 +875,7 @@ async fn save_push_result(
         return false;
     }
     let result = if update {
-        sqlx::query(
+        sql_query!(
             "UPDATE calendar_events SET last_synced_at = now() \
              WHERE user_id = $1 AND task_id = $2 AND sync_action = 'push'",
         )
@@ -884,7 +884,7 @@ async fn save_push_result(
         .execute(&mut *tx)
         .await
     } else {
-        sqlx::query(
+        sql_query!(
             "INSERT INTO calendar_events \
              (user_id, task_id, google_event_id, calendar_id, sync_action) \
              VALUES ($1, $2, $3, 'primary', 'push')",
@@ -959,7 +959,7 @@ async fn due_for_pull(pool: &PgPool, settings: &Settings) -> Vec<Uuid> {
         return due;
     };
     let rows =
-        match sqlx::query("SELECT user_id, last_pulled_at FROM user_tokens WHERE provider = $1")
+        match sql_query!("SELECT user_id, last_pulled_at FROM user_tokens WHERE provider = $1")
             .bind(PROVIDER)
             .fetch_all(&mut *tx)
             .await
@@ -994,7 +994,7 @@ async fn pull_one(pool: &PgPool, settings: &Settings, user_id: Uuid) {
         Ok(conn) => conn,
         Err(_) => return,
     };
-    let row = match sqlx::query(
+    let row = match sql_query!(
         "SELECT access_token FROM user_tokens WHERE user_id = $1 AND provider = $2",
     )
     .bind(user_id)
@@ -1023,7 +1023,7 @@ async fn pull_one(pool: &PgPool, settings: &Settings, user_id: Uuid) {
 
     let _ = pull_and_import_events(pool, &key, user_id, &access, selected).await;
 
-    let _ = sqlx::query(
+    let _ = sql_query!(
         "UPDATE user_tokens SET last_pulled_at = now() WHERE user_id = $1 AND provider = $2",
     )
     .bind(user_id)
@@ -1054,7 +1054,7 @@ async fn status(
 ) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
     let mut conn = state.pool.acquire().await.map_err(db_error)?;
-    let row = sqlx::query(
+    let row = sql_query!(
         "SELECT access_token, last_pulled_at FROM user_tokens \
          WHERE user_id = $1 AND provider = $2",
     )
@@ -1083,7 +1083,7 @@ async fn pull(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<
     let user = require_user(&state, &headers)?;
     let key = state.settings.encryption_key.clone();
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    let row = sqlx::query(
+    let row = sql_query!(
         "SELECT access_token, refresh_token, last_pulled_at FROM user_tokens \
          WHERE user_id = $1 AND provider = $2",
     )
@@ -1132,7 +1132,7 @@ async fn pull(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<
     let result = pull_and_import_events(&state.pool, &key, user.user_id, &access, ids).await;
 
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    sqlx::query(
+    sql_query!(
         "UPDATE user_tokens SET last_pulled_at = now() WHERE user_id = $1 AND provider = $2",
     )
     .bind(user.user_id)

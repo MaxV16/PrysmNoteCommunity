@@ -87,7 +87,7 @@ pub async fn delete_user_account(
     user_id: Uuid,
     reason: &str,
 ) -> Result<(), sqlx::Error> {
-    let email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+    let email: Option<String> = sql_query_scalar_infer!("SELECT email FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_optional(pool)
         .await?;
@@ -96,7 +96,7 @@ pub async fn delete_user_account(
     };
 
     // 1. Non-personal audit tombstone (answers a SAR/DPC query after deletion).
-    sqlx::query(
+    sql_query!(
         "INSERT INTO account_deletions (user_id, email_hash, reason, deleted_at) \
          VALUES ($1, $2, $3, now())",
     )
@@ -113,11 +113,11 @@ pub async fn delete_user_account(
 
     // 3. Remove the personal data. Child rows cascade; orphaned blacklist rows
     //    are cleared explicitly (they are intentionally not FK-bound).
-    sqlx::query("DELETE FROM token_blacklist WHERE user_id = $1")
+    sql_query!("DELETE FROM token_blacklist WHERE user_id = $1")
         .bind(user_id)
         .execute(pool)
         .await?;
-    sqlx::query("DELETE FROM users WHERE id = $1")
+    sql_query!("DELETE FROM users WHERE id = $1")
         .bind(user_id)
         .execute(pool)
         .await?;
@@ -215,7 +215,7 @@ pub async fn inactivity_sweep_with(
     let mut report = SweepReport::default();
 
     // 1. Warn users inactive past the warning window who have not been warned.
-    let to_warn: Vec<(Uuid, String)> = sqlx::query_as(
+    let to_warn: Vec<(Uuid, String)> = sql_query_as_infer!(
         "SELECT id, email FROM users \
          WHERE inactivity_warned_at IS NULL \
            AND COALESCE(last_active_at, created_at) < $1",
@@ -242,7 +242,7 @@ pub async fn inactivity_sweep_with(
             report.warning_failed += 1;
             continue;
         }
-        sqlx::query("UPDATE users SET inactivity_warned_at = $2 WHERE id = $1")
+        sql_query!("UPDATE users SET inactivity_warned_at = $2 WHERE id = $1")
             .bind(user_id)
             .bind(now)
             .execute(pool)
@@ -252,7 +252,7 @@ pub async fn inactivity_sweep_with(
 
     // 2. Clear warnings for users who became active after the warning, so a
     //    later inactivity period warns again from scratch.
-    let cleared = sqlx::query(
+    let cleared = sql_query!(
         "UPDATE users SET inactivity_warned_at = NULL \
          WHERE inactivity_warned_at IS NOT NULL \
            AND last_active_at IS NOT NULL AND last_active_at >= inactivity_warned_at",
@@ -263,7 +263,7 @@ pub async fn inactivity_sweep_with(
     report.cleared = cleared as usize;
 
     // 3. Delete users warned longer than the grace window ago and still inactive.
-    let to_delete: Vec<Uuid> = sqlx::query_scalar(
+    let to_delete: Vec<Uuid> = sql_query_scalar_infer!(
         "SELECT id FROM users \
          WHERE inactivity_warned_at IS NOT NULL \
            AND inactivity_warned_at < $1 \
@@ -330,7 +330,7 @@ pub fn touch_activity(state: &AppState, user_id: Uuid) {
 
     let pool = state.system_pool.clone();
     tokio::spawn(async move {
-        let _ = sqlx::query("UPDATE users SET last_active_at = now() WHERE id = $1")
+        let _ = sql_query!("UPDATE users SET last_active_at = now() WHERE id = $1")
             .bind(user_id)
             .execute(&pool)
             .await;
@@ -433,14 +433,14 @@ mod tests {
             .await
             .unwrap();
 
-        let gone: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+        let gone: bool = sql_query_scalar_infer!("SELECT NOT EXISTS(SELECT 1 FROM users WHERE id = $1)")
             .bind(user.id)
             .fetch_one(&state.pool)
             .await
             .unwrap();
         assert!(gone, "user row must be deleted");
 
-        let (hash, reason): (String, String) = sqlx::query_as(
+        let (hash, reason): (String, String) = sql_query_as_infer!(
             "SELECT email_hash, reason FROM account_deletions WHERE user_id = $1",
         )
         .bind(user.id)
@@ -455,7 +455,7 @@ mod tests {
             .await
             .unwrap();
 
-        sqlx::query("DELETE FROM account_deletions WHERE email_hash = $1")
+        sql_query!("DELETE FROM account_deletions WHERE email_hash = $1")
             .bind(email_hash(&email))
             .execute(&state.pool)
             .await
@@ -489,7 +489,7 @@ mod tests {
         let a = crate::user::create_email_user(&state.pool, &a_email, "hash", None)
             .await
             .unwrap();
-        sqlx::query("UPDATE users SET last_active_at = $2 WHERE id = $1")
+        sql_query!("UPDATE users SET last_active_at = $2 WHERE id = $1")
             .bind(a.id)
             .bind(now - chrono::Duration::days(400))
             .execute(&state.pool)
@@ -501,7 +501,7 @@ mod tests {
             .unwrap();
         assert!(report.warned >= 1);
         let warned_at: Option<DateTime<Utc>> =
-            sqlx::query_scalar("SELECT inactivity_warned_at FROM users WHERE id = $1")
+            sql_query_scalar_infer!("SELECT inactivity_warned_at FROM users WHERE id = $1")
                 .bind(a.id)
                 .fetch_one(&state.pool)
                 .await
@@ -514,7 +514,7 @@ mod tests {
                 .await
                 .unwrap();
         assert!(report.deleted >= 1);
-        let gone: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+        let gone: bool = sql_query_scalar_infer!("SELECT NOT EXISTS(SELECT 1 FROM users WHERE id = $1)")
             .bind(a.id)
             .fetch_one(&state.pool)
             .await
@@ -526,7 +526,7 @@ mod tests {
         let b = crate::user::create_email_user(&state.pool, &b_email, "hash", None)
             .await
             .unwrap();
-        sqlx::query(
+        sql_query!(
             "UPDATE users SET last_active_at = $2, inactivity_warned_at = $3 WHERE id = $1",
         )
         .bind(b.id)
@@ -541,22 +541,22 @@ mod tests {
             .unwrap();
         assert!(report.cleared >= 1);
         let still_there: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+            sql_query_scalar_infer!("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
                 .bind(b.id)
                 .fetch_one(&state.pool)
                 .await
                 .unwrap();
         assert!(still_there, "active user must never be deleted");
         let cleared: Option<DateTime<Utc>> =
-            sqlx::query_scalar("SELECT inactivity_warned_at FROM users WHERE id = $1")
+            sql_query_scalar_infer!("SELECT inactivity_warned_at FROM users WHERE id = $1")
                 .bind(b.id)
                 .fetch_one(&state.pool)
                 .await
                 .unwrap();
         assert!(cleared.is_none(), "warning must be cleared after activity");
 
-        sqlx::query("DELETE FROM users WHERE id = $1").bind(b.id).execute(&state.pool).await.unwrap();
-        sqlx::query("DELETE FROM account_deletions WHERE email_hash = $1")
+        sql_query!("DELETE FROM users WHERE id = $1").bind(b.id).execute(&state.pool).await.unwrap();
+        sql_query!("DELETE FROM account_deletions WHERE email_hash = $1")
             .bind(email_hash(&a_email))
             .execute(&state.pool)
             .await
@@ -582,7 +582,7 @@ mod tests {
         let user = crate::user::create_email_user(&state.pool, &email, "hash", None)
             .await
             .unwrap();
-        sqlx::query("UPDATE users SET last_active_at = $2 WHERE id = $1")
+        sql_query!("UPDATE users SET last_active_at = $2 WHERE id = $1")
             .bind(user.id)
             .bind(now - chrono::Duration::days(400))
             .execute(&state.pool)
@@ -596,7 +596,7 @@ mod tests {
                 .unwrap();
         assert!(report.warning_failed >= 1);
         let warned: Option<DateTime<Utc>> =
-            sqlx::query_scalar("SELECT inactivity_warned_at FROM users WHERE id = $1")
+            sql_query_scalar_infer!("SELECT inactivity_warned_at FROM users WHERE id = $1")
                 .bind(user.id)
                 .fetch_one(&state.pool)
                 .await
@@ -609,7 +609,7 @@ mod tests {
             inactivity_sweep_with(&state.pool, &settings, now + chrono::Duration::days(90), WarningDelivery::SimulateFailure)
                 .await
                 .unwrap();
-        let still_there: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+        let still_there: bool = sql_query_scalar_infer!("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
             .bind(user.id)
             .fetch_one(&state.pool)
             .await
@@ -623,14 +623,14 @@ mod tests {
                 .unwrap();
         assert!(report.warned >= 1);
         let warned: Option<DateTime<Utc>> =
-            sqlx::query_scalar("SELECT inactivity_warned_at FROM users WHERE id = $1")
+            sql_query_scalar_infer!("SELECT inactivity_warned_at FROM users WHERE id = $1")
                 .bind(user.id)
                 .fetch_one(&state.pool)
                 .await
                 .unwrap();
         assert!(warned.is_some(), "successful delivery must start the grace clock");
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

@@ -180,7 +180,7 @@ async fn store_memories_inner(
     source_session_id: Option<Uuid>,
     memories: &[MemoryFact],
 ) -> Result<i64, sqlx::Error> {
-    let existing_rows = sqlx::query(
+    let existing_rows = sql_query!(
         "SELECT content FROM ai_memories WHERE user_id = $1 AND is_active = true",
     )
     .bind(user_id)
@@ -196,7 +196,7 @@ async fn store_memories_inner(
         if content.is_empty() || is_near_duplicate(&existing, content) {
             continue;
         }
-        sqlx::query(
+        sql_query!(
             "INSERT INTO ai_memories (user_id, content, category, source_session_id, is_active) \
              VALUES ($1, $2, $3, $4, true)",
         )
@@ -210,7 +210,7 @@ async fn store_memories_inner(
         stored += 1;
     }
     if stored > 0 {
-        sqlx::query(
+        sql_query!(
             "DELETE FROM ai_memories WHERE id IN ( \
              SELECT id FROM ai_memories WHERE user_id = $1 AND is_active = true \
              ORDER BY created_at DESC OFFSET $2)",
@@ -229,7 +229,7 @@ pub async fn retrieve_relevant_memories(
     user_id: Uuid,
     user_message: &str,
 ) -> Result<Vec<String>, sqlx::Error> {
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT content FROM ai_memories WHERE user_id = $1 AND is_active = true \
          ORDER BY created_at DESC LIMIT 200",
     )

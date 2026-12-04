@@ -88,7 +88,7 @@ pub async fn consume(
 ) -> Result<Consume, sqlx::Error> {
     let hash = hash_token(token);
     let mut tx = pool.begin().await?;
-    let row = sqlx::query(&format!(
+    let row = sql_query!(&format!(
         "SELECT {COLUMNS} FROM refresh_tokens WHERE token_hash = $1 FOR UPDATE"
     ))
     .bind(&hash)
@@ -100,7 +100,7 @@ pub async fn consume(
         // persist it (OAuth/passkey helper). Register it as already consumed
         // so a replay is handled by the same grace/reuse rules from here on.
         let family_id = family_hint.unwrap_or_else(Uuid::new_v4);
-        sqlx::query(
+        sql_query!(
             "INSERT INTO refresh_tokens \
              (token_hash, family_id, user_id, expires_at, rotated_at) \
              VALUES ($1, $2, $3, to_timestamp($4::double precision), now()) \
@@ -126,7 +126,7 @@ pub async fn consume(
         // has now been presented twice. Treat it as a leak and end the family.
         // A logout revokes every row, so nothing is left alive and this falls
         // through to plain `Revoked`.
-        let family_alive: Option<Uuid> = sqlx::query_scalar(
+        let family_alive: Option<Uuid> = sql_query_scalar_infer!(
             "SELECT family_id FROM refresh_tokens \
              WHERE family_id = $1 AND revoked_at IS NULL LIMIT 1",
         )
@@ -134,7 +134,7 @@ pub async fn consume(
         .fetch_optional(&mut *tx)
         .await?;
         if family_alive.is_some() {
-            sqlx::query(
+            sql_query!(
                 "UPDATE refresh_tokens SET revoked_at = now() \
                  WHERE family_id = $1 AND revoked_at IS NULL",
             )
@@ -169,7 +169,7 @@ pub async fn consume(
         // Set-Cookie (a desktop app quitting or updating mid-request, a laptop
         // suspending). Nobody can "steal" a copy that is newer than every other
         // rotation, so keep the session instead of signing the user out.
-        let newest: Option<String> = sqlx::query_scalar(
+        let newest: Option<String> = sql_query_scalar_infer!(
             "SELECT token_hash FROM refresh_tokens \
              WHERE family_id = $1 AND rotated_at IS NOT NULL \
              ORDER BY rotated_at DESC LIMIT 1",
@@ -185,7 +185,7 @@ pub async fn consume(
         // should not have been. Revoke only the presented row so the live
         // sibling tokens keep the user signed in; a second presentation of this
         // same copy trips the full-family revoke above.
-        sqlx::query("UPDATE refresh_tokens SET revoked_at = now() WHERE token_hash = $1")
+        sql_query!("UPDATE refresh_tokens SET revoked_at = now() WHERE token_hash = $1")
             .bind(&hash)
             .execute(&mut *tx)
             .await?;
@@ -193,7 +193,7 @@ pub async fn consume(
         return Ok(Consume::Reused);
     }
 
-    sqlx::query("UPDATE refresh_tokens SET rotated_at = now() WHERE token_hash = $1")
+    sql_query!("UPDATE refresh_tokens SET rotated_at = now() WHERE token_hash = $1")
         .bind(&hash)
         .execute(&mut *tx)
         .await?;
@@ -210,7 +210,7 @@ pub async fn consume(
 /// is treated as usable, because `consume` registers it on first use.
 pub async fn is_usable(pool: &PgPool, token: &str) -> Result<bool, sqlx::Error> {
     let hash = hash_token(token);
-    let row = sqlx::query(&format!(
+    let row = sql_query!(&format!(
         "SELECT {COLUMNS} FROM refresh_tokens WHERE token_hash = $1"
     ))
     .bind(&hash)
@@ -241,7 +241,7 @@ pub async fn store_issued(
     family_id: Uuid,
     expires_at: i64,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    sql_query!(
         "INSERT INTO refresh_tokens (token_hash, family_id, user_id, expires_at) \
          VALUES ($1, $2, $3, to_timestamp($4::double precision)) \
          ON CONFLICT (token_hash) DO NOTHING",
@@ -259,7 +259,7 @@ pub async fn store_issued(
 /// Unknown/legacy tokens are a no-op; the blacklist still covers their `jti`.
 pub async fn revoke_family_for_token(pool: &PgPool, token: &str) -> Result<(), sqlx::Error> {
     let hash = hash_token(token);
-    sqlx::query(
+    sql_query!(
         "UPDATE refresh_tokens SET revoked_at = now() \
          WHERE revoked_at IS NULL AND family_id = (\
              SELECT family_id FROM refresh_tokens WHERE token_hash = $1\
@@ -322,7 +322,7 @@ mod tests {
 
         // A replay minutes later is a second tab, not a leak: the family stays
         // alive, which is the difference between a stale tab and a logout.
-        sqlx::query(
+        sql_query!(
             "UPDATE refresh_tokens SET rotated_at = now() - interval '5 minutes' \
              WHERE token_hash = $1",
         )
@@ -340,7 +340,7 @@ mod tests {
         // Age the rotation well past the tolerance. `first` is still the most
         // recently rotated copy in the family, which is exactly the "the device
         // never got the Set-Cookie" case: the session must survive.
-        sqlx::query(
+        sql_query!(
             "UPDATE refresh_tokens SET rotated_at = now() - interval '2 hours' \
              WHERE token_hash = $1",
         )
@@ -367,7 +367,7 @@ mod tests {
                 .expect("consume live sibling"),
             Consume::Fresh(family)
         );
-        sqlx::query(
+        sql_query!(
             "UPDATE refresh_tokens SET rotated_at = now() - interval '2 hours' \
              WHERE token_hash = $1",
         )
@@ -418,7 +418,7 @@ mod tests {
             Consume::Revoked
         );
 
-        sqlx::query("DELETE FROM refresh_tokens WHERE family_id = $1")
+        sql_query!("DELETE FROM refresh_tokens WHERE family_id = $1")
             .bind(family)
             .execute(&pool)
             .await
@@ -450,7 +450,7 @@ mod tests {
                 .expect("consume"),
             Consume::Revoked
         );
-        sqlx::query("DELETE FROM refresh_tokens WHERE family_id = $1")
+        sql_query!("DELETE FROM refresh_tokens WHERE family_id = $1")
             .bind(family)
             .execute(&pool)
             .await

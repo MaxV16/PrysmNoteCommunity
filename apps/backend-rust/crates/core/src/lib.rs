@@ -39,6 +39,9 @@ use axum::{routing::get, Json, Router};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
+#[macro_use]
+pub mod sql_macros;
+
 pub mod ai;
 pub mod ai_cache;
 pub mod ai_chat;

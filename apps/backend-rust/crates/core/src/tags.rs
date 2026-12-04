@@ -109,7 +109,7 @@ async fn task_is_owned_active(
     task_id: Uuid,
     user_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    Ok(sqlx::query_scalar::<_, i32>(
+    Ok(sql_query_scalar!(i32, 
         "SELECT 1 FROM tasks WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL",
     )
     .bind(task_id)
@@ -133,7 +133,7 @@ pub(crate) async fn svc_list_tags(
     }
     let mut tx = state.pool.begin().await.map_err(db_error)?;
     db::set_rls_user(&mut *tx, user_id, "").await.map_err(db_error)?;
-    let rows = sqlx::query("SELECT id, name, color FROM tags WHERE user_id = $1")
+    let rows = sql_query!("SELECT id, name, color FROM tags WHERE user_id = $1")
         .bind(user_id)
         .fetch_all(&mut *tx)
         .await
@@ -163,7 +163,7 @@ pub(crate) async fn svc_create_tag(
     validate_name(&name)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
     db::set_rls_user(&mut *tx, user_id, "").await.map_err(db_error)?;
-    let row = sqlx::query(
+    let row = sql_query!(
         "INSERT INTO tags (user_id, name, color) VALUES ($1, $2, $3) RETURNING id, name, color",
     )
     .bind(user_id)
@@ -210,7 +210,7 @@ pub(crate) async fn svc_add_tag_to_task(
         return Err(ApiError::NotFound("Task not found".to_string()));
     }
 
-    let existing_tag = sqlx::query("SELECT id, name, color FROM tags WHERE user_id = $1 AND name = $2")
+    let existing_tag = sql_query!("SELECT id, name, color FROM tags WHERE user_id = $1 AND name = $2")
         .bind(user_id)
         .bind(&name)
         .fetch_optional(&mut *tx)
@@ -223,7 +223,7 @@ pub(crate) async fn svc_add_tag_to_task(
             &row.try_get("color").unwrap(),
         ),
         None => {
-            let row = sqlx::query(
+            let row = sql_query!(
                 "INSERT INTO tags (user_id, name, color) VALUES ($1, $2, NULL) RETURNING id, name, color",
             )
             .bind(user_id)
@@ -242,14 +242,14 @@ pub(crate) async fn svc_add_tag_to_task(
         .map_err(|_| ApiError::Internal("invalid tag id".to_string()))?;
 
     let existing_link =
-        sqlx::query_scalar::<_, i32>("SELECT 1 FROM task_tags WHERE task_id = $1 AND tag_id = $2")
+        sql_query_scalar!(i32, "SELECT 1 FROM task_tags WHERE task_id = $1 AND tag_id = $2")
             .bind(task_id)
             .bind(tag_id)
             .fetch_optional(&mut *tx)
             .await
             .map_err(db_error)?;
     if existing_link.is_none() {
-        sqlx::query("INSERT INTO task_tags (task_id, tag_id) VALUES ($1, $2)")
+        sql_query!("INSERT INTO task_tags (task_id, tag_id) VALUES ($1, $2)")
             .bind(task_id)
             .bind(tag_id)
             .execute(&mut *tx)
@@ -296,7 +296,7 @@ async fn get_tag(
     let tag_id = crate::task::require_uuid(&tag_id)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
     db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
-    let row = sqlx::query("SELECT id, name, color FROM tags WHERE id = $1 AND user_id = $2")
+    let row = sql_query!("SELECT id, name, color FROM tags WHERE id = $1 AND user_id = $2")
         .bind(tag_id)
         .bind(user.user_id)
         .fetch_optional(&mut *tx)
@@ -327,7 +327,7 @@ async fn update_tag(
     }
     let mut tx = state.pool.begin().await.map_err(db_error)?;
     db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
-    let exists = sqlx::query_scalar::<_, i32>("SELECT 1 FROM tags WHERE id = $1 AND user_id = $2")
+    let exists = sql_query_scalar!(i32, "SELECT 1 FROM tags WHERE id = $1 AND user_id = $2")
         .bind(tag_id)
         .bind(user.user_id)
         .fetch_optional(&mut *tx)
@@ -337,7 +337,7 @@ async fn update_tag(
         return Err(ApiError::NotFound("Tag not found".to_string()));
     }
     if let Some(name) = &req.name {
-        sqlx::query("UPDATE tags SET name = $1 WHERE id = $2")
+        sql_query!("UPDATE tags SET name = $1 WHERE id = $2")
             .bind(name)
             .bind(tag_id)
             .execute(&mut *tx)
@@ -351,14 +351,14 @@ async fn update_tag(
             })?;
     }
     if let Some(color) = &req.color {
-        sqlx::query("UPDATE tags SET color = $1 WHERE id = $2")
+        sql_query!("UPDATE tags SET color = $1 WHERE id = $2")
             .bind(color)
             .bind(tag_id)
             .execute(&mut *tx)
             .await
             .map_err(db_error)?;
     }
-    let row = sqlx::query("SELECT id, name, color FROM tags WHERE id = $1")
+    let row = sql_query!("SELECT id, name, color FROM tags WHERE id = $1")
         .bind(tag_id)
         .fetch_one(&mut *tx)
         .await
@@ -382,7 +382,7 @@ async fn delete_tag(
     let tag_id = crate::task::require_uuid(&tag_id)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
     db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
-    let result = sqlx::query("DELETE FROM tags WHERE id = $1 AND user_id = $2")
+    let result = sql_query!("DELETE FROM tags WHERE id = $1 AND user_id = $2")
         .bind(tag_id)
         .bind(user.user_id)
         .execute(&mut *tx)
@@ -413,7 +413,7 @@ async fn assign_tag(
     {
         return Err(ApiError::NotFound("Task not found".to_string()));
     }
-    let tag_exists = sqlx::query_scalar::<_, i32>("SELECT 1 FROM tags WHERE id = $1 AND user_id = $2")
+    let tag_exists = sql_query_scalar!(i32, "SELECT 1 FROM tags WHERE id = $1 AND user_id = $2")
         .bind(tag_id)
         .bind(user.user_id)
         .fetch_optional(&mut *tx)
@@ -423,7 +423,7 @@ async fn assign_tag(
         return Err(ApiError::NotFound("Tag not found".to_string()));
     }
     let existing =
-        sqlx::query_scalar::<_, i32>("SELECT 1 FROM task_tags WHERE task_id = $1 AND tag_id = $2")
+        sql_query_scalar!(i32, "SELECT 1 FROM task_tags WHERE task_id = $1 AND tag_id = $2")
             .bind(task_id)
             .bind(tag_id)
             .fetch_optional(&mut *tx)
@@ -434,7 +434,7 @@ async fn assign_tag(
         invalidate_tags(&state, user.user_id).await;
         return Ok(Json(json!({ "status": "already_assigned" })));
     }
-    sqlx::query("INSERT INTO task_tags (task_id, tag_id) VALUES ($1, $2)")
+    sql_query!("INSERT INTO task_tags (task_id, tag_id) VALUES ($1, $2)")
         .bind(task_id)
         .bind(tag_id)
         .execute(&mut *tx)
@@ -456,7 +456,7 @@ async fn remove_tag(
     let tag_id = crate::task::require_uuid(&q.tag_id)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
     db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
-    let result = sqlx::query("DELETE FROM task_tags WHERE task_id = $1 AND tag_id = $2")
+    let result = sql_query!("DELETE FROM task_tags WHERE task_id = $1 AND tag_id = $2")
         .bind(task_id)
         .bind(tag_id)
         .execute(&mut *tx)
@@ -485,7 +485,7 @@ async fn get_task_tags(
     {
         return Err(ApiError::NotFound("Task not found".to_string()));
     }
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT t.id, t.name, t.color FROM tags t JOIN task_tags tt ON tt.tag_id = t.id \
          WHERE tt.task_id = $1",
     )
@@ -672,7 +672,7 @@ mod tests {
         let res = call(app.clone(), "DELETE", &format!("/api/tags/{tag_id}"), &token, None).await;
         assert_eq!(res.status(), StatusCode::OK);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

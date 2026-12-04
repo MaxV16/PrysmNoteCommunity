@@ -53,7 +53,7 @@ async fn list_prefs(
         .await
         .map_err(db_error)?;
 
-    let rows = sqlx::query("SELECT key, value FROM user_preferences WHERE user_id = $1")
+    let rows = sql_query!("SELECT key, value FROM user_preferences WHERE user_id = $1")
         .bind(user.user_id)
         .fetch_all(&mut *tx)
         .await
@@ -85,7 +85,7 @@ async fn set_pref(
         .await
         .map_err(db_error)?;
 
-    let row = sqlx::query(
+    let row = sql_query!(
         "INSERT INTO user_preferences (user_id, key, value) VALUES ($1, $2, $3)
          ON CONFLICT (user_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
          RETURNING key, value",
@@ -136,7 +136,7 @@ async fn set_prefs_bulk(
         .map_err(db_error)?;
     let mut updated = 0usize;
     for (key, value) in &body.updates {
-        sqlx::query(
+        sql_query!(
             "INSERT INTO user_preferences (user_id, key, value) VALUES ($1, $2, $3)
              ON CONFLICT (user_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
         )
@@ -164,7 +164,7 @@ async fn delete_pref(
         .await
         .map_err(db_error)?;
 
-    let result = sqlx::query("DELETE FROM user_preferences WHERE user_id = $1 AND key = $2")
+    let result = sql_query!("DELETE FROM user_preferences WHERE user_id = $1 AND key = $2")
         .bind(user.user_id)
         .bind(&key)
         .execute(&mut *tx)
@@ -273,7 +273,7 @@ mod tests {
         let res = call(&app, "DELETE", "/api/preferences/theme", &token, None).await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

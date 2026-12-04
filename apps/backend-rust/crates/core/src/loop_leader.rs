@@ -61,7 +61,7 @@ impl BackgroundLeader {
                 return Self::follower();
             }
         };
-        let acquired = sqlx::query("SELECT pg_try_advisory_lock($1)")
+        let acquired = sql_query!("SELECT pg_try_advisory_lock($1)")
             .bind(BACKGROUND_LOCK_KEY)
             .fetch_one(&mut conn)
             .await
@@ -82,7 +82,7 @@ impl BackgroundLeader {
     pub async fn release(&mut self) {
         self.leader = false;
         if let Some(mut conn) = self.conn.take() {
-            let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
+            let _ = sql_query!("SELECT pg_advisory_unlock($1)")
                 .bind(BACKGROUND_LOCK_KEY)
                 .execute(&mut conn)
                 .await;

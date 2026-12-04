@@ -930,7 +930,7 @@ async fn insert_task(
     list_id: Uuid,
 ) -> Result<Uuid, sqlx::Error> {
     let (status, _) = normalize_status(&row.status);
-    let rec = sqlx::query(
+    let rec = sql_query!(
         "INSERT INTO tasks (user_id, parent_task_id, board_section_id, title, description, \
          status, priority, start_date, due_date, recurrence_rule, recurrence_end_date, list_id, \
          is_all_day, is_archived, sort_order, completed_at, created_at, updated_at, import_batch_id) \
@@ -968,7 +968,7 @@ async fn attach_tags(
             continue;
         }
         let tag_id: Uuid = if let Some(existing) =
-            sqlx::query("SELECT id FROM tags WHERE user_id = $1 AND name = $2 LIMIT 1")
+            sql_query!("SELECT id FROM tags WHERE user_id = $1 AND name = $2 LIMIT 1")
                 .bind(user_id)
                 .bind(&name)
                 .fetch_optional(&mut *conn)
@@ -976,14 +976,14 @@ async fn attach_tags(
         {
             existing.try_get::<Uuid, _>("id")?
         } else {
-            sqlx::query("INSERT INTO tags (user_id, name) VALUES ($1, $2) RETURNING id")
+            sql_query!("INSERT INTO tags (user_id, name) VALUES ($1, $2) RETURNING id")
                 .bind(user_id)
                 .bind(&name)
                 .fetch_one(&mut *conn)
                 .await?
                 .try_get::<Uuid, _>("id")?
         };
-        let _ = sqlx::query(
+        let _ = sql_query!(
             "INSERT INTO task_tags (task_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
         )
         .bind(task_id)
@@ -1008,7 +1008,7 @@ async fn insert_note(
         .or_else(|| row.description.clone())
         .unwrap_or_default();
     let content: String = content_raw.chars().take(20000).collect();
-    sqlx::query(
+    sql_query!(
         "INSERT INTO notes (id, user_id, import_batch_id, title, content, color, x, y, width, \
          height, minimized, open, sort, created_at, updated_at) \
          VALUES ($1, $2, $3, $4, $5, '#fbbf24', 300, 200, 320, 240, false, false, 0, now(), now())",
@@ -1042,7 +1042,7 @@ async fn get_or_create_list(
         return Ok(Some(*id));
     }
     if let Some(row) =
-        sqlx::query("SELECT id FROM lists WHERE user_id = $1 AND lower(name) = $2 LIMIT 1")
+        sql_query!("SELECT id FROM lists WHERE user_id = $1 AND lower(name) = $2 LIMIT 1")
             .bind(user_id)
             .bind(&key)
             .fetch_optional(&mut *conn)
@@ -1057,7 +1057,7 @@ async fn get_or_create_list(
     }
     let trimmed: String = name.trim().chars().take(200).collect();
     let rec =
-        sqlx::query("INSERT INTO lists (user_id, name, position) VALUES ($1, $2, $3) RETURNING id")
+        sql_query!("INSERT INTO lists (user_id, name, position) VALUES ($1, $2, $3) RETURNING id")
             .bind(user_id)
             .bind(&trimmed)
             .bind(cache.next_position)
@@ -1080,7 +1080,7 @@ pub async fn run_import(
     let mut errors: Vec<Value> = Vec::new();
 
     // Existing task dedupe keys.
-    let existing_rows = sqlx::query(
+    let existing_rows = sql_query!(
         "SELECT title, start_date, due_date FROM tasks \
          WHERE user_id = $1 AND deleted_at IS NULL",
     )
@@ -1100,7 +1100,7 @@ pub async fn run_import(
             due.map(|d| d.to_string()).unwrap_or_default()
         ));
     }
-    let existing_notes = sqlx::query("SELECT title, content FROM notes WHERE user_id = $1")
+    let existing_notes = sql_query!("SELECT title, content FROM notes WHERE user_id = $1")
         .bind(user_id)
         .fetch_all(&mut *conn)
         .await
@@ -1116,7 +1116,7 @@ pub async fn run_import(
 
     let mut list_cache = ListCache {
         by_name: HashMap::new(),
-        next_position: sqlx::query_scalar::<_, i32>(
+        next_position: sql_query_scalar!(i32, 
             "SELECT COALESCE(MAX(position), 0) FROM lists WHERE user_id = $1",
         )
         .bind(user_id)
@@ -1338,7 +1338,7 @@ async fn import_child(
         return;
     }
     let (status, _) = normalize_status(&row.status);
-    let result = sqlx::query(
+    let result = sql_query!(
         "INSERT INTO tasks (user_id, parent_task_id, board_section_id, title, description, \
          status, priority, start_date, due_date, recurrence_rule, list_id, is_all_day, \
          is_archived, sort_order, completed_at, created_at, updated_at, import_batch_id) \
@@ -1521,7 +1521,7 @@ async fn undo_import(
         .await
         .map_err(db_error)?;
 
-    let ids: Vec<Uuid> = sqlx::query_scalar(
+    let ids: Vec<Uuid> = sql_query_scalar_infer!(
         "SELECT id FROM tasks WHERE user_id = $1 AND import_batch_id = $2 AND deleted_at IS NULL",
     )
     .bind(user.user_id)
@@ -1539,7 +1539,7 @@ async fn undo_import(
     let mut seen: HashSet<Uuid> = ids.iter().copied().collect();
     let mut frontier = ids.clone();
     loop {
-        let children: Vec<Uuid> = sqlx::query_scalar(
+        let children: Vec<Uuid> = sql_query_scalar_infer!(
             "SELECT id FROM tasks WHERE user_id = $1 AND parent_task_id = ANY($2::uuid[])",
         )
         .bind(user.user_id)
@@ -1561,7 +1561,7 @@ async fn undo_import(
     }
     let all_ids: Vec<Uuid> = seen.into_iter().collect();
 
-    let deleted_tasks = sqlx::query(
+    let deleted_tasks = sql_query!(
         "UPDATE tasks SET deleted_at = now(), updated_at = now() \
          WHERE user_id = $1 AND id = ANY($2::uuid[])",
     )
@@ -1573,7 +1573,7 @@ async fn undo_import(
     .rows_affected();
 
     let deleted_notes =
-        sqlx::query("DELETE FROM notes WHERE user_id = $1 AND import_batch_id = $2")
+        sql_query!("DELETE FROM notes WHERE user_id = $1 AND import_batch_id = $2")
             .bind(user.user_id)
             .bind(batch_id)
             .execute(&mut *tx)
@@ -1692,7 +1692,7 @@ mod tests {
         let out = body_json(res).await;
         assert_eq!(out["deleted_tasks"], 2, "unexpected: {out}");
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -1736,7 +1736,7 @@ mod tests {
         let res = app.oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

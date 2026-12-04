@@ -83,7 +83,7 @@ async fn task_is_owned_active(
     task_id: Uuid,
     user_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    Ok(sqlx::query_scalar::<_, i32>(
+    Ok(sql_query_scalar!(i32, 
         "SELECT 1 FROM tasks WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL",
     )
     .bind(task_id)
@@ -117,7 +117,7 @@ async fn list_links(
     let rows = match query.task_id.as_deref() {
         Some(raw) => {
             let task_id = require_uuid(raw)?;
-            sqlx::query(
+            sql_query!(
                 "SELECT id, source_task_id, target_task_id, link_type::text AS link_type, created_at \
                  FROM task_links WHERE user_id = $1 AND (source_task_id = $2 OR target_task_id = $2)",
             )
@@ -127,7 +127,7 @@ async fn list_links(
             .await
             .map_err(db_error)?
         }
-        None => sqlx::query(
+        None => sql_query!(
             "SELECT id, source_task_id, target_task_id, link_type::text AS link_type, created_at \
              FROM task_links WHERE user_id = $1",
         )
@@ -176,7 +176,7 @@ async fn create_link(
     {
         return Err(ApiError::NotFound("Target task not found".to_string()));
     }
-    let existing = sqlx::query_scalar::<_, i32>(
+    let existing = sql_query_scalar!(i32, 
         "SELECT 1 FROM task_links WHERE user_id = $1 AND source_task_id = $2 AND target_task_id = $3",
     )
     .bind(user.user_id)
@@ -188,7 +188,7 @@ async fn create_link(
     if existing.is_some() {
         return Err(ApiError::Conflict("Link already exists".to_string()));
     }
-    let row = sqlx::query(
+    let row = sql_query!(
         "INSERT INTO task_links (user_id, source_task_id, target_task_id, link_type) \
          VALUES ($1, $2, $3, $4::task_link_type) \
          RETURNING id, source_task_id, target_task_id, link_type::text AS link_type",
@@ -214,7 +214,7 @@ async fn delete_link(
     let link_id = require_uuid(&link_id)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
     db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
-    let result = sqlx::query("DELETE FROM task_links WHERE id = $1 AND user_id = $2")
+    let result = sql_query!("DELETE FROM task_links WHERE id = $1 AND user_id = $2")
         .bind(link_id)
         .bind(user.user_id)
         .execute(&mut *tx)
@@ -361,7 +361,7 @@ mod tests {
         let res = call(app.clone(), "DELETE", &format!("/api/task-links/{link_id}"), &token, None).await;
         assert_eq!(res.status(), StatusCode::OK);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

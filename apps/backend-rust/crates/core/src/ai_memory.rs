@@ -12,7 +12,7 @@ pub async fn list_active(
     user_id: Uuid,
     limit: i64,
 ) -> Result<Vec<Value>, sqlx::Error> {
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id, content, category, source_session_id, created_at FROM ai_memories \
          WHERE user_id = $1 AND is_active = true ORDER BY created_at DESC LIMIT $2",
     )
@@ -38,7 +38,7 @@ pub async fn list_active(
 
 /// Delete one memory. Returns true when a row was removed.
 pub async fn delete(conn: &mut PgConnection, user_id: Uuid, memory_id: Uuid) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query("DELETE FROM ai_memories WHERE user_id = $1 AND id = $2")
+    let result = sql_query!("DELETE FROM ai_memories WHERE user_id = $1 AND id = $2")
         .bind(user_id)
         .bind(memory_id)
         .execute(&mut *conn)
@@ -53,7 +53,7 @@ pub async fn purge_for_session(
     session_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
     let result =
-        sqlx::query("DELETE FROM ai_memories WHERE user_id = $1 AND source_session_id = $2")
+        sql_query!("DELETE FROM ai_memories WHERE user_id = $1 AND source_session_id = $2")
             .bind(user_id)
             .bind(session_id)
             .execute(&mut *conn)

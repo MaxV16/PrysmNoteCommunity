@@ -404,7 +404,7 @@ pub async fn ensure_schema(pool: &PgPool, system_pool: &PgPool) -> Result<(), sq
 async fn bootstrap(pool: &PgPool) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     lock(&mut tx).await?;
-    let exists: bool = sqlx::query_scalar("SELECT to_regclass('public.users') IS NOT NULL")
+    let exists: bool = sql_query_scalar_infer!("SELECT to_regclass('public.users') IS NOT NULL")
         .fetch_one(&mut *tx)
         .await?;
     if !exists {
@@ -423,7 +423,7 @@ async fn migrate(pool: &PgPool) -> Result<(), sqlx::Error> {
 }
 
 async fn lock(tx: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+    sql_query!("SELECT pg_advisory_xact_lock($1)")
         .bind(PROVISION_LOCK_KEY)
         .execute(&mut *tx)
         .await?;

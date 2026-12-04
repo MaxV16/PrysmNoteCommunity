@@ -113,7 +113,7 @@ pub(crate) async fn load_prefs(
     conn: &mut sqlx::PgConnection,
     user_id: Uuid,
 ) -> Result<Prefs, sqlx::Error> {
-    let row = sqlx::query(
+    let row = sql_query!(
         "INSERT INTO user_notification_prefs
              (user_id, inapp_reminders, reminder_time, email_reminders, due_alerts, email_digest, push_enabled, sound)
          VALUES ($1, true, '20:00', false, true, false, false, true)
@@ -207,7 +207,7 @@ async fn update_prefs(
     load_prefs(&mut *tx, user.user_id).await.map_err(db_error)?;
 
     if let Some(value) = payload.inapp_reminders {
-        sqlx::query("UPDATE user_notification_prefs SET inapp_reminders = $1, updated_at = now() WHERE user_id = $2")
+        sql_query!("UPDATE user_notification_prefs SET inapp_reminders = $1, updated_at = now() WHERE user_id = $2")
             .bind(value)
             .bind(user.user_id)
             .execute(&mut *tx)
@@ -215,7 +215,7 @@ async fn update_prefs(
             .map_err(db_error)?;
     }
     if let Some(value) = &payload.reminder_time {
-        sqlx::query("UPDATE user_notification_prefs SET reminder_time = $1, updated_at = now() WHERE user_id = $2")
+        sql_query!("UPDATE user_notification_prefs SET reminder_time = $1, updated_at = now() WHERE user_id = $2")
             .bind(value)
             .bind(user.user_id)
             .execute(&mut *tx)
@@ -223,7 +223,7 @@ async fn update_prefs(
             .map_err(db_error)?;
     }
     if let Some(value) = payload.email_reminders {
-        sqlx::query("UPDATE user_notification_prefs SET email_reminders = $1, updated_at = now() WHERE user_id = $2")
+        sql_query!("UPDATE user_notification_prefs SET email_reminders = $1, updated_at = now() WHERE user_id = $2")
             .bind(value)
             .bind(user.user_id)
             .execute(&mut *tx)
@@ -231,7 +231,7 @@ async fn update_prefs(
             .map_err(db_error)?;
     }
     if let Some(value) = payload.due_alerts {
-        sqlx::query("UPDATE user_notification_prefs SET due_alerts = $1, updated_at = now() WHERE user_id = $2")
+        sql_query!("UPDATE user_notification_prefs SET due_alerts = $1, updated_at = now() WHERE user_id = $2")
             .bind(value)
             .bind(user.user_id)
             .execute(&mut *tx)
@@ -239,7 +239,7 @@ async fn update_prefs(
             .map_err(db_error)?;
     }
     if let Some(value) = payload.email_digest {
-        sqlx::query("UPDATE user_notification_prefs SET email_digest = $1, updated_at = now() WHERE user_id = $2")
+        sql_query!("UPDATE user_notification_prefs SET email_digest = $1, updated_at = now() WHERE user_id = $2")
             .bind(value)
             .bind(user.user_id)
             .execute(&mut *tx)
@@ -247,7 +247,7 @@ async fn update_prefs(
             .map_err(db_error)?;
     }
     if let Some(value) = payload.push_enabled {
-        sqlx::query("UPDATE user_notification_prefs SET push_enabled = $1, updated_at = now() WHERE user_id = $2")
+        sql_query!("UPDATE user_notification_prefs SET push_enabled = $1, updated_at = now() WHERE user_id = $2")
             .bind(value)
             .bind(user.user_id)
             .execute(&mut *tx)
@@ -255,7 +255,7 @@ async fn update_prefs(
             .map_err(db_error)?;
     }
     if let Some(value) = payload.sound {
-        sqlx::query("UPDATE user_notification_prefs SET sound = $1, updated_at = now() WHERE user_id = $2")
+        sql_query!("UPDATE user_notification_prefs SET sound = $1, updated_at = now() WHERE user_id = $2")
             .bind(value)
             .bind(user.user_id)
             .execute(&mut *tx)
@@ -287,7 +287,7 @@ async fn reminder_tasks(
         .await
         .map_err(db_error)?;
 
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id, title, due_date, start_date FROM tasks
          WHERE user_id = $1
            AND deleted_at IS NULL
@@ -339,7 +339,7 @@ async fn due_reminders(
         .await
         .map_err(db_error)?;
 
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id, title, due_date, start_date, reminder_at, reminder_inapp, \
                 reminder_push, reminder_email FROM tasks
          WHERE user_id = $1
@@ -405,7 +405,7 @@ async fn upcoming_reminders(
         .await
         .map_err(db_error)?;
 
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id, title, due_date, start_date, reminder_at, reminder_inapp, \
                 reminder_push, reminder_email FROM tasks
          WHERE user_id = $1
@@ -468,7 +468,7 @@ async fn subscribe(
         .await
         .map_err(db_error)?;
 
-    sqlx::query(
+    sql_query!(
         "INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth) VALUES ($1, $2, $3, $4)
          ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth",
     )
@@ -496,7 +496,7 @@ async fn unsubscribe(
         .await
         .map_err(db_error)?;
 
-    sqlx::query("DELETE FROM push_subscriptions WHERE endpoint = $1 AND user_id = $2")
+    sql_query!("DELETE FROM push_subscriptions WHERE endpoint = $1 AND user_id = $2")
         .bind(&query.endpoint)
         .bind(user.user_id)
         .execute(&mut *tx)
@@ -526,7 +526,7 @@ async fn test_notification(
         .map_err(db_error)?;
     let prefs = load_prefs(&mut *tx, user.user_id).await.map_err(db_error)?;
     let email_address: Option<String> =
-        sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+        sql_query_scalar_infer!("SELECT email FROM users WHERE id = $1")
             .bind(user.user_id)
             .fetch_optional(&mut *tx)
             .await
@@ -707,7 +707,7 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::BAD_REQUEST);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -721,7 +721,7 @@ mod tests {
         status: &str,
         reminder_at: chrono::DateTime<Utc>,
     ) -> Uuid {
-        sqlx::query(
+        sql_query!(
             "INSERT INTO tasks \
              (user_id, title, status, priority, sort_order, reminder_enabled, \
               reminder_at, reminder_push) \
@@ -804,7 +804,7 @@ mod tests {
             .collect();
         assert_eq!(ids, vec![soon.to_string(), later.to_string()]);
 
-        sqlx::query("DELETE FROM users WHERE id = ANY($1)")
+        sql_query!("DELETE FROM users WHERE id = ANY($1)")
             .bind(&[user.id, other.id][..])
             .execute(&state.pool)
             .await
@@ -846,7 +846,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_json(res).await["status"], json!("sent"));
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -872,7 +872,7 @@ mod tests {
         let res = call(&app, "POST", "/api/notifications/test", &token, None).await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

@@ -285,7 +285,7 @@ mod tests {
         ai_conversation::create_summary_if_missing(&mut *conn, user.id, session)
             .await
             .unwrap();
-        let memory_id: Uuid = sqlx::query(
+        let memory_id: Uuid = sql_query!(
             "INSERT INTO ai_memories (user_id, content, category, source_session_id, is_active) \
              VALUES ($1, 'Likes mornings', 'preference', $2, true) RETURNING id",
         )
@@ -334,7 +334,7 @@ mod tests {
         assert_eq!(remaining.as_array().unwrap().len(), 0);
 
         let _ = memory_id;
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -357,7 +357,7 @@ mod tests {
         assert_eq!(body["mode"], "byok");
         assert_eq!(body["remaining"], Value::Null);
         assert_eq!(body["blocked"], false);
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

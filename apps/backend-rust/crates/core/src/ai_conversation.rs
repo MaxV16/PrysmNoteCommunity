@@ -14,7 +14,7 @@ pub async fn insert_conversation(
     content: &str,
     tool_calls: Option<&Value>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    sql_query!(
         "INSERT INTO ai_conversations (user_id, session_id, role, content, tool_calls) \
          VALUES ($1, $2, $3, $4, $5::jsonb)",
     )
@@ -38,7 +38,7 @@ pub async fn insert_conversation_returning_id(
     content: &str,
     tool_calls: Option<&Value>,
 ) -> Result<Uuid, sqlx::Error> {
-    let row = sqlx::query(
+    let row = sql_query!(
         "INSERT INTO ai_conversations (user_id, session_id, role, content, tool_calls) \
          VALUES ($1, $2, $3, $4, $5::jsonb) RETURNING id",
     )
@@ -59,7 +59,7 @@ pub async fn update_conversation_content(
     conversation_id: Uuid,
     content: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE ai_conversations SET content = $3 WHERE id = $1 AND user_id = $2")
+    sql_query!("UPDATE ai_conversations SET content = $3 WHERE id = $1 AND user_id = $2")
         .bind(conversation_id)
         .bind(user_id)
         .bind(content)
@@ -82,7 +82,7 @@ pub async fn list_conversation(
     user_id: Uuid,
     session_id: Uuid,
 ) -> Result<Vec<ConversationRow>, sqlx::Error> {
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT role, content, tool_calls, created_at FROM ai_conversations \
          WHERE user_id = $1 AND session_id = $2 ORDER BY created_at",
     )
@@ -114,7 +114,7 @@ pub async fn list_sessions(
     user_id: Uuid,
     limit: i64,
 ) -> Result<Vec<SessionSummary>, sqlx::Error> {
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT session_id, COUNT(id)::bigint AS message_count, MAX(created_at) AS last_at \
          FROM ai_conversations WHERE user_id = $1 GROUP BY session_id \
          ORDER BY MAX(created_at) DESC LIMIT $2",
@@ -142,7 +142,7 @@ pub async fn first_user_contents(
     if session_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT session_id, content FROM ai_conversations \
          WHERE user_id = $1 AND session_id = ANY($2) AND role = 'user' \
          ORDER BY created_at",
@@ -171,7 +171,7 @@ pub async fn session_summaries(
     if session_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT session_id, summary FROM ai_sessions WHERE user_id = $1 AND session_id = ANY($2)",
     )
     .bind(user_id)
@@ -190,7 +190,7 @@ pub async fn get_summary(
     user_id: Uuid,
     session_id: Uuid,
 ) -> Result<Option<String>, sqlx::Error> {
-    let row = sqlx::query("SELECT summary FROM ai_sessions WHERE user_id = $1 AND session_id = $2")
+    let row = sql_query!("SELECT summary FROM ai_sessions WHERE user_id = $1 AND session_id = $2")
         .bind(user_id)
         .bind(session_id)
         .fetch_optional(&mut *conn)
@@ -204,7 +204,7 @@ pub async fn create_summary_if_missing(
     user_id: Uuid,
     session_id: Uuid,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    sql_query!(
         "INSERT INTO ai_sessions (user_id, session_id) SELECT $1, $2 \
          WHERE NOT EXISTS (SELECT 1 FROM ai_sessions WHERE user_id = $1 AND session_id = $2)",
     )
@@ -222,7 +222,7 @@ pub async fn update_summary(
     session_id: Uuid,
     summary: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    sql_query!(
         "UPDATE ai_sessions SET summary = $3, updated_at = now() \
          WHERE user_id = $1 AND session_id = $2",
     )
@@ -240,13 +240,13 @@ pub async fn delete_session(
     user_id: Uuid,
     session_id: Uuid,
 ) -> Result<(u64, u64), sqlx::Error> {
-    let sessions = sqlx::query("DELETE FROM ai_sessions WHERE user_id = $1 AND session_id = $2")
+    let sessions = sql_query!("DELETE FROM ai_sessions WHERE user_id = $1 AND session_id = $2")
         .bind(user_id)
         .bind(session_id)
         .execute(&mut *conn)
         .await?
         .rows_affected();
-    let convs = sqlx::query("DELETE FROM ai_conversations WHERE user_id = $1 AND session_id = $2")
+    let convs = sql_query!("DELETE FROM ai_conversations WHERE user_id = $1 AND session_id = $2")
         .bind(user_id)
         .bind(session_id)
         .execute(&mut *conn)

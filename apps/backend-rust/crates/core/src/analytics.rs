@@ -174,7 +174,7 @@ pub async fn flush_pending(pool: &PgPool) -> Result<usize, sqlx::Error> {
             continue;
         }
         for item in chunk {
-            let result = sqlx::query(
+            let result = sql_query!(
                 "INSERT INTO analytics_events (user_id, event, properties, session_id) \
                  VALUES ($1, $2, $3::jsonb, $4)",
             )
@@ -235,7 +235,7 @@ pub async fn run_rollup(
     let start = day.and_hms_opt(0, 0, 0).expect("midnight").and_utc();
     let next = start + ChronoDuration::days(1);
 
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT event, COUNT(*)::bigint AS cnt, COUNT(DISTINCT user_id)::bigint AS users \
          FROM analytics_events WHERE created_at >= $1 AND created_at < $2 GROUP BY event",
     )
@@ -248,7 +248,7 @@ pub async fn run_rollup(
         let event: String = row.try_get("event").unwrap_or_default();
         let cnt: i64 = row.try_get("cnt").unwrap_or(0);
         let users: i64 = row.try_get("users").unwrap_or(0);
-        sqlx::query(
+        sql_query!(
             "INSERT INTO analytics_daily (day, event, count, unique_users) VALUES ($1, $2, $3::int, $4::int) \
              ON CONFLICT (day, event) DO UPDATE SET count = EXCLUDED.count, unique_users = EXCLUDED.unique_users",
         )
@@ -260,11 +260,11 @@ pub async fn run_rollup(
         .await?;
     }
 
-    sqlx::query("DELETE FROM analytics_events WHERE created_at < now() - make_interval(days => $1::int)")
+    sql_query!("DELETE FROM analytics_events WHERE created_at < now() - make_interval(days => $1::int)")
         .bind(retention_days as i32)
         .execute(pool)
         .await?;
-    sqlx::query(
+    sql_query!(
         "DELETE FROM analytics_events WHERE user_id IS NULL AND created_at < now() - make_interval(days => $1::int)",
     )
     .bind(anon_retention_days as i32)
@@ -428,19 +428,19 @@ mod tests {
         }
         assert!(flushed >= 1);
 
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM analytics_events WHERE event = $1")
+        let count: i64 = sql_query_scalar_infer!("SELECT COUNT(*) FROM analytics_events WHERE event = $1")
             .bind(&event)
             .fetch_one(&state.pool)
             .await
             .expect("count");
         assert_eq!(count, 1);
 
-        sqlx::query("DELETE FROM analytics_events WHERE event = $1")
+        sql_query!("DELETE FROM analytics_events WHERE event = $1")
             .bind(&event)
             .execute(&state.pool)
             .await
             .expect("cleanup events");
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -469,7 +469,7 @@ mod tests {
                 break;
             }
         }
-        let events: Vec<String> = sqlx::query_scalar(
+        let events: Vec<String> = sql_query_scalar_infer!(
             "SELECT event FROM analytics_events WHERE user_id = $1 \
              AND event IN ('signed_up','trial_started','subscribed') ORDER BY event",
         )
@@ -486,12 +486,12 @@ mod tests {
             ]
         );
 
-        sqlx::query("DELETE FROM analytics_events WHERE user_id = $1")
+        sql_query!("DELETE FROM analytics_events WHERE user_id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
             .expect("cleanup events");
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -515,7 +515,7 @@ mod tests {
             .and_utc();
         let seed_at = start + ChronoDuration::hours(12);
 
-        sqlx::query(
+        sql_query!(
             "INSERT INTO analytics_events (user_id, event, properties, created_at) \
              VALUES ($1, $2, '{}'::jsonb, $3)",
         )
@@ -528,7 +528,7 @@ mod tests {
 
         run_rollup(&state.pool, 30, 7).await.expect("rollup");
 
-        let count: i64 = sqlx::query_scalar(
+        let count: i64 = sql_query_scalar_infer!(
             "SELECT count::bigint FROM analytics_daily WHERE day = $1 AND event = $2",
         )
         .bind(start.date_naive())
@@ -538,18 +538,18 @@ mod tests {
         .expect("daily row");
         assert_eq!(count, 1);
 
-        sqlx::query("DELETE FROM analytics_daily WHERE day = $1 AND event = $2")
+        sql_query!("DELETE FROM analytics_daily WHERE day = $1 AND event = $2")
             .bind(start.date_naive())
             .bind(&event)
             .execute(&state.pool)
             .await
             .expect("cleanup daily");
-        sqlx::query("DELETE FROM analytics_events WHERE event = $1")
+        sql_query!("DELETE FROM analytics_events WHERE event = $1")
             .bind(&event)
             .execute(&state.pool)
             .await
             .expect("cleanup events");
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

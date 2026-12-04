@@ -191,7 +191,7 @@ async fn seeded_flag(
     user_id: Uuid,
     kind: &str,
 ) -> Result<bool, sqlx::Error> {
-    Ok(sqlx::query_scalar::<_, i32>(
+    Ok(sql_query_scalar!(i32, 
         "SELECT 1 FROM user_preferences WHERE user_id = $1 AND key = $2",
     )
     .bind(user_id)
@@ -208,7 +208,7 @@ async fn claim_seed(
     user_id: Uuid,
     kind: &str,
 ) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query(
+    let result = sql_query!(
         "INSERT INTO user_preferences (user_id, key, value) VALUES ($1, $2, 'true'::json) \
          ON CONFLICT (user_id, key) DO NOTHING",
     )
@@ -226,7 +226,7 @@ async fn next_position(
     list_id: Option<Uuid>,
 ) -> Result<i32, sqlx::Error> {
     let value: Option<i32> = if list_id.is_none() {
-        sqlx::query_scalar(
+        sql_query_scalar_infer!(
             "SELECT MAX(position) FROM board_sections WHERE user_id = $1 AND kind = $2 \
              AND list_id IS NULL",
         )
@@ -235,7 +235,7 @@ async fn next_position(
         .fetch_one(&mut *conn)
         .await?
     } else {
-        sqlx::query_scalar(
+        sql_query_scalar_infer!(
             "SELECT MAX(position) FROM board_sections WHERE user_id = $1 AND kind = $2 \
              AND list_id = $3",
         )
@@ -261,7 +261,7 @@ async fn list_kind_sections(
         "SELECT id, kind, list_id, title, color, status, position FROM board_sections \
          WHERE user_id = $1 AND kind = $2 AND list_id = $3 ORDER BY position, created_at"
     };
-    let mut q = sqlx::query(sql).bind(user_id).bind(kind);
+    let mut q = sql_query!(sql).bind(user_id).bind(kind);
     if let Some(list_id) = list_id {
         q = q.bind(list_id);
     }
@@ -320,7 +320,7 @@ async fn list_sections(
     {
         if kind == "kanban" {
             for (position, (status, title, color)) in DEFAULT_KANBAN_SECTIONS.iter().enumerate() {
-                sqlx::query(
+                sql_query!(
                     "INSERT INTO board_sections \
                      (user_id, kind, list_id, title, color, status, position) \
                      VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -393,14 +393,14 @@ async fn create_section(
             "SELECT id, kind, list_id, title, color, status, position FROM board_sections \
              WHERE user_id = $1 AND kind = $2 AND list_id = $3 AND status = $4"
         };
-        let mut q = sqlx::query(sql).bind(user.user_id).bind(&req.kind);
+        let mut q = sql_query!(sql).bind(user.user_id).bind(&req.kind);
         if let Some(list_id) = target_list {
             q = q.bind(list_id);
         }
         q = q.bind(status);
         if let Some(existing) = q.fetch_optional(&mut *tx).await.map_err(db_error)? {
             let id: Uuid = existing.try_get("id").unwrap();
-            sqlx::query("UPDATE board_sections SET title = $1, color = COALESCE($2, color), position = COALESCE($3, position) WHERE id = $4")
+            sql_query!("UPDATE board_sections SET title = $1, color = COALESCE($2, color), position = COALESCE($3, position) WHERE id = $4")
                 .bind(&title)
                 .bind(&req.color)
                 .bind(req.position)
@@ -408,7 +408,7 @@ async fn create_section(
                 .execute(&mut *tx)
                 .await
                 .map_err(db_error)?;
-            let row = sqlx::query(
+            let row = sql_query!(
                 "SELECT id, kind, list_id, title, color, status, position FROM board_sections WHERE id = $1",
             )
             .bind(id)
@@ -428,7 +428,7 @@ async fn create_section(
             .await
             .map_err(db_error)?,
     };
-    let row = sqlx::query(
+    let row = sql_query!(
         "INSERT INTO board_sections (user_id, kind, list_id, title, color, status, position) \
          VALUES ($1, $2, $3, $4, $5, $6, $7) \
          RETURNING id, kind, list_id, title, color, status, position",
@@ -474,7 +474,7 @@ async fn update_section(
         .await
         .map_err(db_error)?;
     let exists =
-        sqlx::query_scalar::<_, i32>("SELECT 1 FROM board_sections WHERE id = $1 AND user_id = $2")
+        sql_query_scalar!(i32, "SELECT 1 FROM board_sections WHERE id = $1 AND user_id = $2")
             .bind(section_id)
             .bind(user.user_id)
             .fetch_optional(&mut *tx)
@@ -484,7 +484,7 @@ async fn update_section(
         return Err(ApiError::NotFound("Section not found".to_string()));
     }
     if let Some(title) = &req.title {
-        sqlx::query("UPDATE board_sections SET title = $1 WHERE id = $2")
+        sql_query!("UPDATE board_sections SET title = $1 WHERE id = $2")
             .bind(title.trim())
             .bind(section_id)
             .execute(&mut *tx)
@@ -492,7 +492,7 @@ async fn update_section(
             .map_err(db_error)?;
     }
     if let Some(color) = &req.color {
-        sqlx::query("UPDATE board_sections SET color = $1 WHERE id = $2")
+        sql_query!("UPDATE board_sections SET color = $1 WHERE id = $2")
             .bind(color)
             .bind(section_id)
             .execute(&mut *tx)
@@ -500,14 +500,14 @@ async fn update_section(
             .map_err(db_error)?;
     }
     if let Some(position) = req.position {
-        sqlx::query("UPDATE board_sections SET position = $1 WHERE id = $2")
+        sql_query!("UPDATE board_sections SET position = $1 WHERE id = $2")
             .bind(position)
             .bind(section_id)
             .execute(&mut *tx)
             .await
             .map_err(db_error)?;
     }
-    let row = sqlx::query(
+    let row = sql_query!(
         "SELECT id, kind, list_id, title, color, status, position FROM board_sections WHERE id = $1",
     )
     .bind(section_id)
@@ -532,7 +532,7 @@ async fn delete_section(
         .await
         .map_err(db_error)?;
     let exists =
-        sqlx::query_scalar::<_, i32>("SELECT 1 FROM board_sections WHERE id = $1 AND user_id = $2")
+        sql_query_scalar!(i32, "SELECT 1 FROM board_sections WHERE id = $1 AND user_id = $2")
             .bind(section_id)
             .bind(user.user_id)
             .fetch_optional(&mut *tx)
@@ -541,7 +541,7 @@ async fn delete_section(
     if exists.is_none() {
         return Err(ApiError::NotFound("Section not found".to_string()));
     }
-    sqlx::query(
+    sql_query!(
         "UPDATE tasks SET board_section_id = NULL WHERE board_section_id = $1 AND user_id = $2",
     )
     .bind(section_id)
@@ -549,7 +549,7 @@ async fn delete_section(
     .execute(&mut *tx)
     .await
     .map_err(db_error)?;
-    sqlx::query("DELETE FROM board_sections WHERE id = $1")
+    sql_query!("DELETE FROM board_sections WHERE id = $1")
         .bind(section_id)
         .execute(&mut *tx)
         .await
@@ -867,7 +867,7 @@ async fn load_organize_tasks(
         sql.push_str(" AND board_section_id IS NULL");
     }
     sql.push_str(&format!(" ORDER BY created_at ASC LIMIT ${next}"));
-    let mut query = sqlx::query(&sql).bind(user_id);
+    let mut query = sql_query!(&sql).bind(user_id);
     if let Some(id) = list_id {
         query = query.bind(id);
     }
@@ -899,7 +899,7 @@ async fn load_timeline_sections(
         "SELECT id, title FROM board_sections WHERE user_id = $1 AND kind = 'timeline' \
          AND list_id = $2 ORDER BY position, created_at"
     };
-    let mut query = sqlx::query(sql).bind(user_id);
+    let mut query = sql_query!(sql).bind(user_id);
     if let Some(id) = list_id {
         query = query.bind(id);
     }
@@ -936,7 +936,7 @@ async fn count_organize_remaining(
          AND (start_date IS NOT NULL OR due_date IS NOT NULL) \
          AND board_section_id IS NULL AND list_id = $2"
     };
-    let mut query = sqlx::query_scalar::<_, i64>(sql).bind(user_id);
+    let mut query = sql_query_scalar!(i64, sql).bind(user_id);
     if let Some(id) = list_id {
         query = query.bind(id);
     }
@@ -1115,7 +1115,7 @@ pub(crate) async fn svc_organize_timeline(
             continue;
         }
         let color = TOPIC_COLORS[index % TOPIC_COLORS.len()];
-        let row = sqlx::query(
+        let row = sql_query!(
             "INSERT INTO board_sections (user_id, kind, list_id, title, color, status, position) \
              VALUES ($1, $2, $3, $4, $5, NULL, $6) RETURNING id",
         )
@@ -1147,7 +1147,7 @@ pub(crate) async fn svc_organize_timeline(
         assign_sections.push(*section_id);
     }
     if !assign_ids.is_empty() {
-        let result = sqlx::query(
+        let result = sql_query!(
             "UPDATE tasks AS t SET board_section_id = v.section_id \
              FROM unnest($1::uuid[], $2::uuid[]) AS v(id, section_id) \
              WHERE t.id = v.id AND t.user_id = $3",
@@ -1344,7 +1344,7 @@ mod tests {
         .await;
         assert!(body_json(res).await.as_array().unwrap().is_empty());
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

@@ -137,7 +137,7 @@ pub(crate) fn resolve_chain(
 /// "self-hosted, no hosted model", which is a different answer from "you are on
 /// the free tier" and must not be reported as a plan problem.
 async fn hosted_prysmai_configured(state: &AppState) -> bool {
-    sqlx::query_scalar::<_, bool>("SELECT to_regclass('public.ee_subscriptions') IS NOT NULL")
+    sql_query_scalar!(bool, "SELECT to_regclass('public.ee_subscriptions') IS NOT NULL")
         .fetch_one(&state.pool)
         .await
         .unwrap_or(false)
@@ -750,7 +750,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(body["detail"], "Please provide an API key in Settings.");
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user_id)
             .execute(&state.pool)
             .await
@@ -777,7 +777,7 @@ mod tests {
             body["detail"],
             "PrysmAI requires an active plan or the 14-day free trial."
         );
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user_id)
             .execute(&state.pool)
             .await
@@ -800,7 +800,7 @@ mod tests {
         let (status, body) = call(&app, "POST", "/api/ai/turn/answer-now", &token, None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["finalizing"], false);
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user_id)
             .execute(&state.pool)
             .await

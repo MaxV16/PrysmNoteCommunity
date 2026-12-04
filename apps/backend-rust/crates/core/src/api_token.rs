@@ -85,7 +85,7 @@ pub async fn create_token(
     let raw = generate_raw_token();
     let name: String = name.unwrap_or("MCP token").chars().take(80).collect();
     let prefix: String = raw.chars().take(8).collect();
-    let row = sqlx::query(&format!(
+    let row = sql_query!(&format!(
         "INSERT INTO api_tokens (user_id, name, token_hash, prefix) VALUES ($1, $2, $3, $4) RETURNING {COLUMNS}"
     ))
     .bind(user_id)
@@ -105,7 +105,7 @@ pub async fn lookup_token(
     if raw.is_empty() || !raw.starts_with(TOKEN_PREFIX) {
         return Ok(None);
     }
-    let row = sqlx::query(&format!(
+    let row = sql_query!(&format!(
         "SELECT {COLUMNS} FROM api_tokens WHERE token_hash = $1 AND revoked_at IS NULL"
     ))
     .bind(hash_token(raw))
@@ -136,7 +136,7 @@ pub async fn lookup_token_system(
 
 /// Best-effort `last_used_at` bump; failures never fail the request.
 pub async fn stamp_used(conn: &mut PgConnection, token_id: Uuid) -> Result<(), sqlx::Error> {
-    let _ = sqlx::query("UPDATE api_tokens SET last_used_at = now() WHERE id = $1")
+    let _ = sql_query!("UPDATE api_tokens SET last_used_at = now() WHERE id = $1")
         .bind(token_id)
         .execute(&mut *conn)
         .await;
@@ -148,7 +148,7 @@ pub async fn list_tokens(
     conn: &mut PgConnection,
     user_id: Uuid,
 ) -> Result<Vec<TokenRow>, sqlx::Error> {
-    let rows = sqlx::query(&format!(
+    let rows = sql_query!(&format!(
         "SELECT {COLUMNS} FROM api_tokens WHERE user_id = $1 ORDER BY created_at DESC"
     ))
     .bind(user_id)
@@ -163,7 +163,7 @@ pub async fn revoke_token(
     token_id: Uuid,
     user_id: Uuid,
 ) -> Result<(), ApiError> {
-    let result = sqlx::query(
+    let result = sql_query!(
         "UPDATE api_tokens SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL",
     )
     .bind(token_id)
@@ -175,7 +175,7 @@ pub async fn revoke_token(
     if result.rows_affected() == 0 {
         // Either missing, foreign, or already revoked; still report 404 for a
         // row the caller does not own, and surface "not found" otherwise.
-        let exists = sqlx::query_scalar::<_, i64>(
+        let exists = sql_query_scalar!(i64, 
             "SELECT COUNT(*)::bigint FROM api_tokens WHERE id = $1 AND user_id = $2",
         )
         .bind(token_id)
@@ -239,7 +239,7 @@ mod tests {
         assert!(revoke_token(&mut *conn, Uuid::new_v4(), user.id).await.is_err());
 
         drop(conn);
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&pool)
             .await

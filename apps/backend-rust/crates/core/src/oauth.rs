@@ -1087,7 +1087,7 @@ mod tests {
         assert_eq!(second.provider.as_deref(), Some("google"));
         assert!(second.email_verified);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(first.id)
             .execute(&pool)
             .await

@@ -260,7 +260,7 @@ pub async fn default_list_id(
     conn: &mut PgConnection,
     user_id: Uuid,
 ) -> Result<Uuid, sqlx::Error> {
-    let existing: Option<Uuid> = sqlx::query_scalar(
+    let existing: Option<Uuid> = sql_query_scalar_infer!(
         "SELECT id FROM lists WHERE user_id = $1 AND name = $2 \
          ORDER BY position, created_at LIMIT 1",
     )
@@ -271,13 +271,13 @@ pub async fn default_list_id(
     if let Some(id) = existing {
         return Ok(id);
     }
-    let next: i32 = sqlx::query_scalar(
+    let next: i32 = sql_query_scalar_infer!(
         "SELECT COALESCE(MAX(position), 0) + 1 FROM lists WHERE user_id = $1",
     )
     .bind(user_id)
     .fetch_one(&mut *conn)
     .await?;
-    sqlx::query_scalar(
+    sql_query_scalar_infer!(
         "INSERT INTO lists (user_id, name, position) VALUES ($1, $2, $3) RETURNING id",
     )
     .bind(user_id)
@@ -314,7 +314,7 @@ pub async fn find_task(
     } else {
         format!("SELECT {COLUMNS} FROM tasks WHERE id = $1 AND {access} AND deleted_at IS NULL")
     };
-    let row = sqlx::query(&sql)
+    let row = sql_query!(&sql)
         .bind(id)
         .bind(user_id)
         .fetch_optional(&mut *conn)
@@ -331,7 +331,7 @@ pub async fn tags_for(
     if task_ids.is_empty() {
         return Ok(map);
     }
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT tt.task_id, t.id, t.name, t.color FROM task_tags tt \
          JOIN tags t ON t.id = tt.tag_id WHERE tt.task_id = ANY($1)",
     )
@@ -390,7 +390,7 @@ pub async fn search_tasks(
          ) \
          ORDER BY rank DESC, created_at DESC LIMIT $3"
     );
-    let trgm = sqlx::query(&trgm_sql)
+    let trgm = sql_query!(&trgm_sql)
         .bind(&q_lower)
         .bind(user_id)
         .bind(limit)
@@ -422,7 +422,7 @@ pub async fn search_tasks(
          ORDER BY created_at DESC LIMIT $3"
     );
     let pattern = format!("%{query}%");
-    let rows = sqlx::query(&like_sql)
+    let rows = sql_query!(&like_sql)
         .bind(user_id)
         .bind(&pattern)
         .bind(limit)
@@ -483,7 +483,7 @@ pub async fn move_tasks_to_section(
              ORDER BY board_order ASC NULLS LAST, created_at ASC"
         )
     };
-    let mut q = sqlx::query(&sibling_sql).bind(user_id).bind(&moved);
+    let mut q = sql_query!(&sibling_sql).bind(user_id).bind(&moved);
     if section_id.is_none() {
         // no extra bind
     } else if let Some(status) = section_status {
@@ -502,7 +502,7 @@ pub async fn move_tasks_to_section(
 
     // Apply the destination bucket to the moved rows, then renumber everyone.
     if let Some(status) = section_status {
-        sqlx::query(&format!(
+        sql_query!(&format!(
             "UPDATE tasks SET board_section_id = NULL, status = $3::task_status, updated_at = now() \
              WHERE {access} AND id = ANY($2)"
         ))
@@ -512,7 +512,7 @@ pub async fn move_tasks_to_section(
         .execute(&mut *conn)
         .await?;
     } else {
-        sqlx::query(&format!(
+        sql_query!(&format!(
             "UPDATE tasks SET board_section_id = $3, updated_at = now() WHERE {access} AND id = ANY($2)"
         ))
         .bind(user_id)
@@ -524,7 +524,7 @@ pub async fn move_tasks_to_section(
 
     if !order.is_empty() {
         let positions: Vec<i32> = (0..order.len() as i32).collect();
-        sqlx::query(
+        sql_query!(
             "UPDATE tasks AS t SET board_order = v.position, updated_at = now() \
              FROM unnest($1::uuid[], $2::int[]) AS v(id, position) WHERE t.id = v.id",
         )

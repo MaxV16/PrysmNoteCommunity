@@ -205,7 +205,7 @@ async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Uuid, Res
 }
 
 async fn token_version_matches(pool: &PgPool, user_id: Uuid, expected: i64) -> bool {
-    let row = sqlx::query_scalar::<_, i32>("SELECT token_version FROM users WHERE id = $1")
+    let row = sql_query_scalar!(i32, "SELECT token_version FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_optional(pool)
         .await;
@@ -839,7 +839,7 @@ async fn get_task_details(state: &AppState, user_id: Uuid, args: &Value) -> Resu
     };
     let mut tags_map = task::tags_for(&mut *tx, &[id]).await.map_err(db_msg)?;
     let tag_values = tags_map.remove(&id).unwrap_or_default();
-    let subtask_rows = sqlx::query(
+    let subtask_rows = sql_query!(
         "SELECT id, title, status::text AS status FROM tasks \
          WHERE parent_task_id = $1 AND user_id = $2 AND deleted_at IS NULL \
          ORDER BY sort_order, created_at",
@@ -890,7 +890,7 @@ async fn list_tasks_by_date_range(
          ORDER BY start_date NULLS LAST, due_date",
         columns = task::COLUMNS
     );
-    let rows = sqlx::query(&sql)
+    let rows = sql_query!(&sql)
         .bind(user_id)
         .bind(from)
         .bind(to)
@@ -915,7 +915,7 @@ async fn check_calendar(state: &AppState, user_id: Uuid, args: &Value) -> Result
     let from = parse_date(arg_str(args, "date_from")?, "date_from")?;
     let to = parse_date(arg_str(args, "date_to")?, "date_to")?;
     let mut tx = begin(state, user_id).await?;
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT start_date::text AS day, COUNT(*) AS count FROM tasks \
          WHERE user_id = $1 AND deleted_at IS NULL \
          AND status::text NOT IN ('done', 'cancelled') \
@@ -1215,7 +1215,7 @@ mod tests {
             "DELETE FROM api_tokens WHERE user_id = $1",
             "DELETE FROM users WHERE id = $1",
         ] {
-            sqlx::query(sql)
+            sql_query!(sql)
                 .bind(user.id)
                 .execute(&state.pool)
                 .await

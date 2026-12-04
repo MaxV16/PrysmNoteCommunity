@@ -37,7 +37,7 @@ fn row_to_key(row: &sqlx::postgres::PgRow) -> Result<ApiKey, sqlx::Error> {
 /// Every key owned by a user, newest first.
 pub async fn list_for_user(pool: &PgPool, user_id: Uuid) -> Result<Vec<ApiKey>, sqlx::Error> {
     let sql = format!("SELECT {COLUMNS} FROM api_keys WHERE user_id = $1 ORDER BY created_at DESC");
-    let rows = sqlx::query(&sql).bind(user_id).fetch_all(pool).await?;
+    let rows = sql_query!(&sql).bind(user_id).fetch_all(pool).await?;
     rows.iter().map(row_to_key).collect()
 }
 
@@ -48,7 +48,7 @@ pub async fn get_by_provider(
     provider: &str,
 ) -> Result<Option<ApiKey>, sqlx::Error> {
     let sql = format!("SELECT {COLUMNS} FROM api_keys WHERE user_id = $1 AND provider = $2");
-    let row = sqlx::query(&sql)
+    let row = sql_query!(&sql)
         .bind(user_id)
         .bind(provider)
         .fetch_optional(pool)
@@ -65,7 +65,7 @@ pub async fn get_active_by_provider(
     let sql = format!(
         "SELECT {COLUMNS} FROM api_keys WHERE user_id = $1 AND provider = $2 AND is_active = true"
     );
-    let row = sqlx::query(&sql)
+    let row = sql_query!(&sql)
         .bind(user_id)
         .bind(provider)
         .fetch_optional(pool)
@@ -79,7 +79,7 @@ pub async fn get_active_for_user(pool: &PgPool, user_id: Uuid) -> Result<Option<
         "SELECT {COLUMNS} FROM api_keys WHERE user_id = $1 AND is_active = true \
          ORDER BY created_at ASC LIMIT 1"
     );
-    let row = sqlx::query(&sql).bind(user_id).fetch_optional(pool).await?;
+    let row = sql_query!(&sql).bind(user_id).fetch_optional(pool).await?;
     row.as_ref().map(row_to_key).transpose()
 }
 
@@ -95,7 +95,7 @@ pub(crate) async fn get_active_for_user_conn(
         "SELECT {COLUMNS} FROM api_keys WHERE user_id = $1 AND is_active = true \
          ORDER BY created_at ASC LIMIT 1"
     );
-    let row = sqlx::query(&sql).bind(user_id).fetch_optional(conn).await?;
+    let row = sql_query!(&sql).bind(user_id).fetch_optional(conn).await?;
     row.as_ref().map(row_to_key).transpose()
 }
 
@@ -116,7 +116,7 @@ pub async fn upsert(
         .map_err(|_| fernet::FernetError::InvalidToken)?;
     match existing {
         Some(key) => {
-            sqlx::query(
+            sql_query!(
                 "UPDATE api_keys SET encrypted_key = $2, key_prefix = $3, is_active = true \
                  WHERE id = $1",
             )
@@ -128,7 +128,7 @@ pub async fn upsert(
             .map_err(|_| fernet::FernetError::InvalidToken)?;
         }
         None => {
-            sqlx::query(
+            sql_query!(
                 "INSERT INTO api_keys (user_id, provider, encrypted_key, key_prefix, is_active) \
                  VALUES ($1, $2, $3, $4, true)",
             )
@@ -153,7 +153,7 @@ pub fn decrypt(key: &ApiKey, encryption_key: &str) -> Result<String, fernet::Fer
 
 /// Delete the user's key by id. Returns false when no row matched.
 pub async fn delete(pool: &PgPool, user_id: Uuid, id: Uuid) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query("DELETE FROM api_keys WHERE id = $1 AND user_id = $2")
+    let result = sql_query!("DELETE FROM api_keys WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(user_id)
         .execute(pool)
@@ -202,7 +202,7 @@ mod tests {
         assert!(delete(&pool, user.id, stored.id).await.unwrap());
         assert!(get_by_provider(&pool, user.id, "openai").await.unwrap().is_none());
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&pool)
             .await

@@ -122,7 +122,7 @@ async fn upload_image(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let row = sqlx::query(
+    let row = sql_query!(
         "INSERT INTO uploads (user_id, mime, filename, size, data) \
          VALUES ($1, $2, $3, $4, $5) RETURNING id",
     )
@@ -156,7 +156,7 @@ async fn get_image(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let row = sqlx::query("SELECT mime, data FROM uploads WHERE id = $1 AND user_id = $2")
+    let row = sql_query!("SELECT mime, data FROM uploads WHERE id = $1 AND user_id = $2")
         .bind(upload_id)
         .bind(user.user_id)
         .fetch_optional(&mut *tx)

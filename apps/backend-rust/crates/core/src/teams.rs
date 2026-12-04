@@ -77,7 +77,7 @@ async fn set_rls_for(conn: &mut PgConnection, user_id: Uuid) -> Result<String, A
     db::set_rls_user(&mut *conn, user_id, "")
         .await
         .map_err(db_error)?;
-    let email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+    let email: Option<String> = sql_query_scalar_infer!("SELECT email FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_optional(&mut *conn)
         .await
@@ -157,7 +157,7 @@ struct InviteRow {
 }
 
 async fn load_team(conn: &mut PgConnection, team_id: Uuid) -> Result<TeamRow, ApiError> {
-    let row = sqlx::query("SELECT id, name, owner_id, created_at FROM teams WHERE id = $1")
+    let row = sql_query!("SELECT id, name, owner_id, created_at FROM teams WHERE id = $1")
         .bind(team_id)
         .fetch_optional(&mut *conn)
         .await
@@ -178,7 +178,7 @@ async fn membership_role(
     team_id: Uuid,
     user_id: Uuid,
 ) -> Result<Option<String>, ApiError> {
-    sqlx::query_scalar("SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2")
+    sql_query_scalar_infer!("SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2")
         .bind(team_id)
         .bind(user_id)
         .fetch_optional(&mut *conn)
@@ -203,7 +203,7 @@ async fn serialize_team(
     team: &TeamRow,
     my_role: Option<&str>,
 ) -> Result<Value, ApiError> {
-    let member_rows = sqlx::query(
+    let member_rows = sql_query!(
         "SELECT user_id, role FROM team_members WHERE team_id = $1 ORDER BY created_at",
     )
     .bind(team.id)
@@ -214,7 +214,7 @@ async fn serialize_team(
     let emails: HashMap<Uuid, String> = if member_ids.is_empty() {
         HashMap::new()
     } else {
-        sqlx::query("SELECT id, email FROM users WHERE id = ANY($1)")
+        sql_query!("SELECT id, email FROM users WHERE id = ANY($1)")
             .bind(&member_ids)
             .fetch_all(&mut *conn)
             .await
@@ -236,7 +236,7 @@ async fn serialize_team(
         .collect();
 
     let project_rows =
-        sqlx::query("SELECT id, name FROM team_projects WHERE team_id = $1 ORDER BY created_at")
+        sql_query!("SELECT id, name FROM team_projects WHERE team_id = $1 ORDER BY created_at")
             .bind(team.id)
             .fetch_all(&mut *conn)
             .await
@@ -271,7 +271,7 @@ async fn load_pending_invite(
     user_email: &str,
 ) -> Result<InviteRow, ApiError> {
     let row =
-        sqlx::query("SELECT id, team_id, email, role, status FROM team_invites WHERE token = $1")
+        sql_query!("SELECT id, team_id, email, role, status FROM team_invites WHERE token = $1")
             .bind(token)
             .fetch_optional(&mut *conn)
             .await
@@ -305,7 +305,7 @@ async fn list_teams(
     let mut tx = state.pool.begin().await.map_err(db_error)?;
     let email = set_rls_for(&mut *tx, user.user_id).await?;
 
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT t.id, t.name, t.owner_id, t.created_at, m.role \
          FROM teams t JOIN team_members m ON m.team_id = t.id \
          WHERE m.user_id = $1 ORDER BY t.created_at DESC",
@@ -327,7 +327,7 @@ async fn list_teams(
         teams.push(serialize_team(&mut *tx, &team, Some(&role)).await?);
     }
 
-    let inv_rows = sqlx::query(
+    let inv_rows = sql_query!(
         "SELECT token, team_id, email, role FROM team_invites WHERE status = 'pending'",
     )
     .fetch_all(&mut *tx)
@@ -340,7 +340,7 @@ async fn list_teams(
             continue;
         }
         let team_id: Uuid = row.get("team_id");
-        let team_name: Option<String> = sqlx::query_scalar("SELECT name FROM teams WHERE id = $1")
+        let team_name: Option<String> = sql_query_scalar_infer!("SELECT name FROM teams WHERE id = $1")
             .bind(team_id)
             .fetch_optional(&mut *tx)
             .await
@@ -368,13 +368,13 @@ async fn create_team(
     set_rls_for(&mut *tx, user.user_id).await?;
 
     let team_id: Uuid =
-        sqlx::query_scalar("INSERT INTO teams (owner_id, name) VALUES ($1, $2) RETURNING id")
+        sql_query_scalar_infer!("INSERT INTO teams (owner_id, name) VALUES ($1, $2) RETURNING id")
             .bind(user.user_id)
             .bind(&name)
             .fetch_one(&mut *tx)
             .await
             .map_err(db_error)?;
-    sqlx::query("INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'owner')")
+    sql_query!("INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'owner')")
         .bind(team_id)
         .bind(user.user_id)
         .execute(&mut *tx)
@@ -421,7 +421,7 @@ async fn update_team(
 
     load_team(&mut *tx, team_id).await?;
     require_membership(&mut *tx, team_id, user.user_id, &["owner", "admin"]).await?;
-    sqlx::query("UPDATE teams SET name = $1, updated_at = now() WHERE id = $2")
+    sql_query!("UPDATE teams SET name = $1, updated_at = now() WHERE id = $2")
         .bind(&name)
         .bind(team_id)
         .execute(&mut *tx)
@@ -446,7 +446,7 @@ async fn delete_team(
 
     load_team(&mut *tx, team_id).await?;
     require_membership(&mut *tx, team_id, user.user_id, &["owner"]).await?;
-    sqlx::query("DELETE FROM teams WHERE id = $1")
+    sql_query!("DELETE FROM teams WHERE id = $1")
         .bind(team_id)
         .execute(&mut *tx)
         .await
@@ -484,7 +484,7 @@ async fn invite_member(
         ));
     }
 
-    let existing: Option<Uuid> = sqlx::query_scalar(
+    let existing: Option<Uuid> = sql_query_scalar_infer!(
         "SELECT id FROM team_invites WHERE team_id = $1 AND lower(email) = lower($2) AND status = 'pending'",
     )
     .bind(team_id)
@@ -497,7 +497,7 @@ async fn invite_member(
     }
 
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    sqlx::query(
+    sql_query!(
         "INSERT INTO team_invites (team_id, invited_by, email, role, token, status) VALUES ($1, $2, $3, $4, $5, 'pending')",
     )
     .bind(team_id)
@@ -554,7 +554,7 @@ async fn update_member_role(
         ));
     }
     if target_role == "owner" && role != "owner" {
-        let owner_count: i64 = sqlx::query_scalar(
+        let owner_count: i64 = sql_query_scalar_infer!(
             "SELECT count(*) FROM team_members WHERE team_id = $1 AND role = 'owner'",
         )
         .bind(team_id)
@@ -568,7 +568,7 @@ async fn update_member_role(
         }
     }
 
-    sqlx::query("UPDATE team_members SET role = $1 WHERE team_id = $2 AND user_id = $3")
+    sql_query!("UPDATE team_members SET role = $1 WHERE team_id = $2 AND user_id = $3")
         .bind(&role)
         .bind(team_id)
         .bind(target_id)
@@ -607,7 +607,7 @@ async fn remove_member(
         ));
     }
 
-    sqlx::query("DELETE FROM team_members WHERE team_id = $1 AND user_id = $2")
+    sql_query!("DELETE FROM team_members WHERE team_id = $1 AND user_id = $2")
         .bind(team_id)
         .bind(target_id)
         .execute(&mut *tx)
@@ -627,7 +627,7 @@ async fn get_invite(
     let email = set_rls_for(&mut *tx, user.user_id).await?;
 
     let invite = load_pending_invite(&mut *tx, &token, &email).await?;
-    let team_name: Option<String> = sqlx::query_scalar("SELECT name FROM teams WHERE id = $1")
+    let team_name: Option<String> = sql_query_scalar_infer!("SELECT name FROM teams WHERE id = $1")
         .bind(invite.team_id)
         .fetch_optional(&mut *tx)
         .await
@@ -652,14 +652,14 @@ async fn accept_invite(
 
     let invite = load_pending_invite(&mut *tx, &token, &email).await?;
     let existing: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM team_members WHERE team_id = $1 AND user_id = $2")
+        sql_query_scalar_infer!("SELECT id FROM team_members WHERE team_id = $1 AND user_id = $2")
             .bind(invite.team_id)
             .bind(user.user_id)
             .fetch_optional(&mut *tx)
             .await
             .map_err(db_error)?;
     if existing.is_none() {
-        sqlx::query("INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)")
+        sql_query!("INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)")
             .bind(invite.team_id)
             .bind(user.user_id)
             .bind(&invite.role)
@@ -667,7 +667,7 @@ async fn accept_invite(
             .await
             .map_err(db_error)?;
     }
-    sqlx::query("UPDATE team_invites SET status = 'accepted' WHERE id = $1")
+    sql_query!("UPDATE team_invites SET status = 'accepted' WHERE id = $1")
         .bind(invite.id)
         .execute(&mut *tx)
         .await
@@ -688,7 +688,7 @@ async fn decline_invite(
     let email = set_rls_for(&mut *tx, user.user_id).await?;
 
     let invite = load_pending_invite(&mut *tx, &token, &email).await?;
-    sqlx::query("UPDATE team_invites SET status = 'declined' WHERE id = $1")
+    sql_query!("UPDATE team_invites SET status = 'declined' WHERE id = $1")
         .bind(invite.id)
         .execute(&mut *tx)
         .await
@@ -718,7 +718,7 @@ async fn create_project(
     )
     .await?;
 
-    let id: Uuid = sqlx::query_scalar(
+    let id: Uuid = sql_query_scalar_infer!(
         "INSERT INTO team_projects (team_id, name) VALUES ($1, $2) RETURNING id",
     )
     .bind(team_id)
@@ -743,7 +743,7 @@ async fn delete_project(
 
     load_team(&mut *tx, team_id).await?;
     require_membership(&mut *tx, team_id, user.user_id, &["owner", "admin"]).await?;
-    sqlx::query("DELETE FROM team_projects WHERE id = $1 AND team_id = $2")
+    sql_query!("DELETE FROM team_projects WHERE id = $1 AND team_id = $2")
         .bind(project_id)
         .bind(team_id)
         .execute(&mut *tx)
@@ -800,7 +800,7 @@ async fn share_task(
         None => None,
     };
 
-    let existing: Option<Uuid> = sqlx::query_scalar(
+    let existing: Option<Uuid> = sql_query_scalar_infer!(
         "SELECT id FROM task_shares \
          WHERE task_id = $1 AND team_id = $2 AND user_id IS NOT DISTINCT FROM $3",
     )
@@ -815,7 +815,7 @@ async fn share_task(
         return Ok(Json(json!({ "status": "already_shared" })));
     }
 
-    sqlx::query(
+    sql_query!(
         "INSERT INTO task_shares (task_id, team_id, shared_by, user_id) VALUES ($1, $2, $3, $4)",
     )
     .bind(task_id)
@@ -861,7 +861,7 @@ async fn unshare_task(
         &["owner", "admin", "member"],
     )
     .await?;
-    sqlx::query(
+    sql_query!(
         "DELETE FROM task_shares \
          WHERE task_id = $1 AND team_id = $2 AND user_id IS NOT DISTINCT FROM $3",
     )
@@ -894,14 +894,14 @@ async fn task_shares(
         return Err(ApiError::NotFound("Task not found".to_string()));
     }
 
-    let team_ids: Vec<Uuid> = sqlx::query_scalar(
+    let team_ids: Vec<Uuid> = sql_query_scalar_infer!(
         "SELECT team_id FROM task_shares WHERE task_id = $1 AND user_id IS NULL",
     )
     .bind(task_id)
     .fetch_all(&mut *tx)
     .await
     .map_err(db_error)?;
-    let user_ids: Vec<Uuid> = sqlx::query_scalar(
+    let user_ids: Vec<Uuid> = sql_query_scalar_infer!(
         "SELECT user_id FROM task_shares WHERE task_id = $1 AND user_id IS NOT NULL",
     )
     .bind(task_id)
@@ -940,7 +940,7 @@ async fn team_tasks(
          AND deleted_at IS NULL ORDER BY created_at DESC",
         task::COLUMNS
     );
-    let rows = sqlx::query(&sql)
+    let rows = sql_query!(&sql)
         .bind(team_id)
         .fetch_all(&mut *tx)
         .await
@@ -1050,9 +1050,9 @@ mod tests {
             "DELETE FROM teams WHERE owner_id = ANY($1)",
             "DELETE FROM tasks WHERE user_id = ANY($1)",
         ] {
-            let _ = sqlx::query(table).bind(users).execute(&state.pool).await;
+            let _ = sql_query!(table).bind(users).execute(&state.pool).await;
         }
-        let _ = sqlx::query("DELETE FROM users WHERE id = ANY($1)")
+        let _ = sql_query!("DELETE FROM users WHERE id = ANY($1)")
             .bind(users)
             .execute(&state.pool)
             .await;
@@ -1253,7 +1253,7 @@ mod tests {
         .await;
         let team_id = body_json(res).await["id"].as_str().unwrap().to_string();
 
-        sqlx::query("INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')")
+        sql_query!("INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')")
             .bind(Uuid::parse_str(&team_id).unwrap())
             .bind(member_id)
             .execute(&state.pool)

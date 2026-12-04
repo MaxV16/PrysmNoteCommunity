@@ -42,7 +42,7 @@ fn row_to_passkey(row: &PgRow) -> Passkey {
 /// List a user's passkeys, newest first (matches the Python list endpoint).
 pub async fn list_for_user(pool: &PgPool, user_id: Uuid) -> Result<Vec<Passkey>, sqlx::Error> {
     let sql = format!("SELECT {COLUMNS} FROM passkeys WHERE user_id = $1 ORDER BY created_at DESC");
-    let rows = sqlx::query(&sql).bind(user_id).fetch_all(pool).await?;
+    let rows = sql_query!(&sql).bind(user_id).fetch_all(pool).await?;
     Ok(rows.iter().map(row_to_passkey).collect())
 }
 
@@ -53,7 +53,7 @@ pub async fn get_for_user(
     user_id: Uuid,
 ) -> Result<Option<Passkey>, sqlx::Error> {
     let sql = format!("SELECT {COLUMNS} FROM passkeys WHERE id = $1 AND user_id = $2");
-    Ok(sqlx::query(&sql)
+    Ok(sql_query!(&sql)
         .bind(id)
         .bind(user_id)
         .fetch_optional(pool)
@@ -67,7 +67,7 @@ pub async fn get_by_credential_id(
     credential_id: &str,
 ) -> Result<Option<Passkey>, sqlx::Error> {
     let sql = format!("SELECT {COLUMNS} FROM passkeys WHERE credential_id = $1");
-    Ok(sqlx::query(&sql)
+    Ok(sql_query!(&sql)
         .bind(credential_id)
         .fetch_optional(pool)
         .await?
@@ -76,7 +76,7 @@ pub async fn get_by_credential_id(
 
 /// Count how many passkeys a user has registered.
 pub async fn count_for_user(pool: &PgPool, user_id: Uuid) -> Result<i64, sqlx::Error> {
-    let row = sqlx::query("SELECT COUNT(*) AS n FROM passkeys WHERE user_id = $1")
+    let row = sql_query!("SELECT COUNT(*) AS n FROM passkeys WHERE user_id = $1")
         .bind(user_id)
         .fetch_one(pool)
         .await?;
@@ -99,7 +99,7 @@ pub async fn insert(
          (user_id, credential_id, public_key, sign_count, transports, aaguid, name) \
          VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING {COLUMNS}"
     );
-    let row = sqlx::query(&sql)
+    let row = sql_query!(&sql)
         .bind(user_id)
         .bind(credential_id)
         .bind(public_key)
@@ -122,7 +122,7 @@ pub async fn rename(
     let sql = format!(
         "UPDATE passkeys SET name = $3 WHERE id = $1 AND user_id = $2 RETURNING {COLUMNS}"
     );
-    Ok(sqlx::query(&sql)
+    Ok(sql_query!(&sql)
         .bind(id)
         .bind(user_id)
         .bind(name)
@@ -133,7 +133,7 @@ pub async fn rename(
 
 /// Delete one of a user's passkeys. Returns true when a row was removed.
 pub async fn delete(pool: &PgPool, id: Uuid, user_id: Uuid) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query("DELETE FROM passkeys WHERE id = $1 AND user_id = $2")
+    let result = sql_query!("DELETE FROM passkeys WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(user_id)
         .execute(pool)
@@ -148,7 +148,7 @@ pub async fn touch_after_auth(
     sign_count: i32,
     last_used_at: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE passkeys SET sign_count = $2, last_used_at = $3 WHERE id = $1")
+    sql_query!("UPDATE passkeys SET sign_count = $2, last_used_at = $3 WHERE id = $1")
         .bind(id)
         .bind(sign_count)
         .bind(last_used_at)
@@ -216,7 +216,7 @@ mod tests {
         assert!(delete(&pool, stored.id, user.id).await.unwrap());
         assert!(!delete(&pool, stored.id, user.id).await.unwrap());
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&pool)
             .await

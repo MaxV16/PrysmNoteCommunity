@@ -52,7 +52,7 @@ pub async fn set_rls_user(
     user_id: Uuid,
     email: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    sql_query!(
         "SELECT set_config('app.user_id', $1, true), set_config('app.user_email', $2, true)",
     )
     .bind(user_id.to_string())
@@ -74,7 +74,7 @@ pub async fn set_rls_user_session(
     conn: &mut sqlx::PgConnection,
     user_id: Uuid,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT set_config('app.user_id', $1, false), set_config('app.user_email', '', false)")
+    sql_query!("SELECT set_config('app.user_id', $1, false), set_config('app.user_email', '', false)")
         .bind(user_id.to_string())
         .execute(conn)
         .await?;
@@ -83,7 +83,7 @@ pub async fn set_rls_user_session(
 
 /// Clear a session-scoped RLS identity set by [`set_rls_user_session`].
 pub async fn clear_rls_session(conn: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT set_config('app.user_id', '', false), set_config('app.user_email', '', false)")
+    sql_query!("SELECT set_config('app.user_id', '', false), set_config('app.user_email', '', false)")
         .execute(conn)
         .await?;
     Ok(())

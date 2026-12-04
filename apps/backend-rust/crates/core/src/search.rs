@@ -203,12 +203,12 @@ mod tests {
         let mut tx = state.pool.begin().await.unwrap();
         db::set_rls_user(&mut *tx, user.id, "").await.unwrap();
         let tag: uuid::Uuid =
-            sqlx::query_scalar("INSERT INTO tags (user_id, name) VALUES ($1, 'billing') RETURNING id")
+            sql_query_scalar_infer!("INSERT INTO tags (user_id, name) VALUES ($1, 'billing') RETURNING id")
                 .bind(user.id)
                 .fetch_one(&mut *tx)
                 .await
                 .unwrap();
-        let tagged: uuid::Uuid = sqlx::query_scalar(
+        let tagged: uuid::Uuid = sql_query_scalar_infer!(
             "INSERT INTO tasks (user_id, title, description, status, priority, is_all_day, is_archived, sort_order) \
              VALUES ($1, 'Fix the checkout flow', NULL, 'todo'::task_status, 2, false, false, 0) RETURNING id",
         )
@@ -216,13 +216,13 @@ mod tests {
         .fetch_one(&mut *tx)
         .await
         .unwrap();
-        sqlx::query("INSERT INTO task_tags (task_id, tag_id) VALUES ($1, $2)")
+        sql_query!("INSERT INTO task_tags (task_id, tag_id) VALUES ($1, $2)")
             .bind(tagged)
             .bind(tag)
             .execute(&mut *tx)
             .await
             .unwrap();
-        sqlx::query(
+        sql_query!(
             "INSERT INTO tasks (user_id, title, description, status, priority, is_all_day, is_archived, sort_order) \
              VALUES ($1, 'Quarterly report', 'This is about the quarterly review', 'todo'::task_status, 2, false, false, 0)",
         )
@@ -266,7 +266,7 @@ mod tests {
         let res = call(&app, "/api/search?q=", &token).await;
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -292,7 +292,7 @@ mod tests {
 
         let mut tx = state.pool.begin().await.unwrap();
         db::set_rls_user(&mut *tx, user.id, "").await.unwrap();
-        sqlx::query(
+        sql_query!(
             "INSERT INTO tasks (user_id, title, status, priority, is_all_day, is_archived, sort_order) \
              VALUES ($1, 'My private task', 'todo'::task_status, 2, false, false, 0)",
         )
@@ -310,7 +310,7 @@ mod tests {
             .iter()
             .all(|r| r["title"].as_str().unwrap().starts_with("My private")));
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -341,7 +341,7 @@ mod tests {
         assert_eq!(body["error"], "No API key configured for embeddings");
         assert_eq!(body["results"].as_array().unwrap().len(), 0);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

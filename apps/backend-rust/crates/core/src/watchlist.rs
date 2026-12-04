@@ -546,7 +546,7 @@ pub(crate) async fn refresh_item_metadata(
     if !has_key(settings) {
         return Ok(false);
     }
-    let row = sqlx::query(
+    let row = sql_query!(
         "SELECT tmdb_id, media_type, title, poster_path, release_year \
          FROM watchlist_items WHERE id = $1",
     )
@@ -579,7 +579,7 @@ pub(crate) async fn refresh_item_metadata(
         return Ok(false);
     };
     let upcoming = enrichment.upcoming.map(Value::Array).unwrap_or(Value::Null);
-    sqlx::query(
+    sql_query!(
         "UPDATE watchlist_items SET \
          title = COALESCE($2, title), \
          poster_path = COALESCE($3, poster_path), \
@@ -612,7 +612,7 @@ pub async fn refresh_due_items(pool: &PgPool, settings: &Settings) -> i64 {
     if settings.tmdb_api_key().is_empty() {
         return 0;
     }
-    let due: Vec<Uuid> = match sqlx::query_scalar(
+    let due: Vec<Uuid> = match sql_query_scalar_infer!(
         "SELECT id FROM watchlist_items \
          WHERE metadata_fetched_at IS NULL \
             OR metadata_fetched_at < now() - ($1 * INTERVAL '1 second')",
@@ -696,7 +696,7 @@ async fn find_item(
     id: Uuid,
     user_id: Uuid,
 ) -> Result<Option<Item>, ApiError> {
-    let row = sqlx::query(&format!(
+    let row = sql_query!(&format!(
         "SELECT {COLUMNS} FROM watchlist_items WHERE id = $1 AND user_id = $2"
     ))
     .bind(id)
@@ -717,7 +717,7 @@ pub(crate) async fn svc_list_watchlist(
         .await
         .map_err(db_error)?;
     let rows = if let Some(status) = status {
-        sqlx::query(&format!(
+        sql_query!(&format!(
             "SELECT {COLUMNS} FROM watchlist_items WHERE user_id = $1 AND status = $2 \
              ORDER BY created_at DESC"
         ))
@@ -727,7 +727,7 @@ pub(crate) async fn svc_list_watchlist(
         .await
         .map_err(db_error)?
     } else {
-        sqlx::query(&format!(
+        sql_query!(&format!(
             "SELECT {COLUMNS} FROM watchlist_items WHERE user_id = $1 ORDER BY created_at DESC"
         ))
         .bind(user_id)
@@ -804,7 +804,7 @@ pub(crate) async fn svc_add_watchlist_item(
         .map_err(db_error)?;
 
     let duplicate: Option<Uuid> = if is_synthetic(tmdb_id) {
-        sqlx::query_scalar(
+        sql_query_scalar_infer!(
             "SELECT id FROM watchlist_items WHERE user_id = $1 AND media_type = $2 \
              AND lower(title) = lower($3) LIMIT 1",
         )
@@ -815,7 +815,7 @@ pub(crate) async fn svc_add_watchlist_item(
         .await
         .map_err(db_error)?
     } else {
-        sqlx::query_scalar(
+        sql_query_scalar_infer!(
             "SELECT id FROM watchlist_items WHERE user_id = $1 AND tmdb_id = $2 LIMIT 1",
         )
         .bind(user_id)
@@ -834,7 +834,7 @@ pub(crate) async fn svc_add_watchlist_item(
         .status
         .unwrap_or_else(|| "plan_to_watch".to_string());
 
-    let inserted = sqlx::query(
+    let inserted = sql_query!(
         "INSERT INTO watchlist_items \
          (user_id, tmdb_id, media_type, title, poster_path, release_year, status, rating, notes) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
@@ -950,7 +950,7 @@ pub(crate) async fn svc_update_watchlist_item(
         item.watched_at = watched;
     }
 
-    sqlx::query(
+    sql_query!(
         "UPDATE watchlist_items SET status = $2, rating = $3, notes = $4, watched_at = $5, \
          updated_at = now() WHERE id = $1",
     )
@@ -992,7 +992,7 @@ pub(crate) async fn svc_remove_watchlist_item(
     db::set_rls_user(&mut *tx, user_id, "")
         .await
         .map_err(db_error)?;
-    let result = sqlx::query("DELETE FROM watchlist_items WHERE id = $1 AND user_id = $2")
+    let result = sql_query!("DELETE FROM watchlist_items WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(user_id)
         .execute(&mut *tx)
@@ -1041,7 +1041,7 @@ async fn get_providers(
     let providers = watch_providers(&state.settings, item.tmdb_id, &item.media_type, &region).await;
     let response = match providers {
         Some(value) => {
-            sqlx::query(
+            sql_query!(
                 "UPDATE watchlist_items SET providers_json = $2::jsonb, updated_at = now() WHERE id = $1",
             )
             .bind(item.id)
@@ -1230,7 +1230,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_json(res).await["status"], json!("deleted"));
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -1249,7 +1249,7 @@ mod tests {
 
         let mut tx = state.pool.begin().await.unwrap();
         db::set_rls_user(&mut *tx, user.id, "").await.unwrap();
-        let id: Uuid = sqlx::query_scalar(
+        let id: Uuid = sql_query_scalar_infer!(
             "INSERT INTO watchlist_items (user_id, tmdb_id, media_type, title, status) \
              VALUES ($1, $2, 'movie', 'Manual Movie', 'plan_to_watch') RETURNING id",
         )
@@ -1268,14 +1268,14 @@ mod tests {
         tx.commit().await.unwrap();
 
         let stamped: Option<DateTime<Utc>> =
-            sqlx::query_scalar("SELECT metadata_fetched_at FROM watchlist_items WHERE id = $1")
+            sql_query_scalar_infer!("SELECT metadata_fetched_at FROM watchlist_items WHERE id = $1")
                 .bind(id)
                 .fetch_one(&state.pool)
                 .await
                 .unwrap();
         assert!(stamped.is_none(), "synthetic items must not be stamped");
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

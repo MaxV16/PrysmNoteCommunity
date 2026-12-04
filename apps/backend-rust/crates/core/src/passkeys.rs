@@ -1126,7 +1126,7 @@ mod tests {
         let res = call(&app, request("GET", "/api/auth/passkey", &auth, None)).await;
         assert_eq!(body_json(res).await.as_array().unwrap().len(), 0);
 
-        sqlx::query("DELETE FROM users WHERE email = $1")
+        sql_query!("DELETE FROM users WHERE email = $1")
             .bind(&email)
             .execute(&state.pool)
             .await

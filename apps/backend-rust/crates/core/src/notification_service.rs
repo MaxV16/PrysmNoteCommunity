@@ -54,7 +54,7 @@ async fn log_sent(
     task_id: Option<Uuid>,
     kind: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT INTO notification_logs (user_id, task_id, kind) VALUES ($1, $2, $3)")
+    sql_query!("INSERT INTO notification_logs (user_id, task_id, kind) VALUES ($1, $2, $3)")
         .bind(user_id)
         .bind(task_id)
         .bind(kind)
@@ -73,7 +73,7 @@ pub(crate) async fn push_to_user(
     body: &str,
     settings: &Settings,
 ) -> Result<(), sqlx::Error> {
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1",
     )
     .bind(user_id)
@@ -87,7 +87,7 @@ pub(crate) async fn push_to_user(
         let auth: String = row.try_get("auth")?;
         let payload = serde_json::json!({ "title": title, "body": body });
         if send_push(settings, &endpoint, &p256dh, &auth, &payload).await == PushResult::Stale {
-            sqlx::query("DELETE FROM push_subscriptions WHERE id = $1")
+            sql_query!("DELETE FROM push_subscriptions WHERE id = $1")
                 .bind(id)
                 .execute(&mut *conn)
                 .await?;
@@ -115,7 +115,7 @@ pub async fn send_due_alerts(
     let today = Utc::now().date_naive();
     let tomorrow = today + chrono::Duration::days(1);
 
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id, user_id, title, due_date FROM tasks \
          WHERE due_date >= $1 AND due_date <= $2 \
            AND deleted_at IS NULL \
@@ -148,7 +148,7 @@ pub async fn send_due_alerts(
     user_ids.dedup();
 
     // Batch-load users (id -> email) and the due-alert dedupe log.
-    let user_rows = sqlx::query("SELECT id, email FROM users WHERE id = ANY($1)")
+    let user_rows = sql_query!("SELECT id, email FROM users WHERE id = ANY($1)")
         .bind(&user_ids)
         .fetch_all(&mut *conn)
         .await?;
@@ -160,7 +160,7 @@ pub async fn send_due_alerts(
     }
 
     let task_ids: Vec<Uuid> = tasks.iter().map(|t| t.id).collect();
-    let log_rows = sqlx::query(
+    let log_rows = sql_query!(
         "SELECT user_id, task_id FROM notification_logs \
          WHERE kind = 'due' AND task_id = ANY($1) AND user_id = ANY($2)",
     )
@@ -247,7 +247,7 @@ pub async fn send_task_reminders(
     conn: &mut PgConnection,
     settings: &Settings,
 ) -> Result<i64, sqlx::Error> {
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id, user_id, title, due_date, reminder_at, \
                 reminder_inapp, reminder_push, reminder_email FROM tasks \
          WHERE reminder_at IS NOT NULL AND reminder_at <= now() \
@@ -285,7 +285,7 @@ pub async fn send_task_reminders(
     }
 
     let task_ids: Vec<Uuid> = reminders.iter().map(|r| r.id).collect();
-    let log_rows = sqlx::query(
+    let log_rows = sql_query!(
         "SELECT task_id, MAX(sent_at) AS sent_at FROM notification_logs \
          WHERE kind = 'task_reminder' AND task_id = ANY($1) GROUP BY task_id",
     )
@@ -304,7 +304,7 @@ pub async fn send_task_reminders(
     // Failed sends are recorded so a reminder whose email bounced is retried on
     // the next pass instead of being marked done, while a permanently broken
     // address cannot retry forever.
-    let failed_rows = sqlx::query(
+    let failed_rows = sql_query!(
         "SELECT task_id, COUNT(*) AS attempts FROM notification_logs \
          WHERE kind = 'task_reminder_failed' AND task_id = ANY($1) GROUP BY task_id",
     )
@@ -323,7 +323,7 @@ pub async fn send_task_reminders(
     let mut user_ids: Vec<Uuid> = reminders.iter().map(|r| r.user_id).collect();
     user_ids.sort();
     user_ids.dedup();
-    let user_rows = sqlx::query("SELECT id, email FROM users WHERE id = ANY($1)")
+    let user_rows = sql_query!("SELECT id, email FROM users WHERE id = ANY($1)")
         .bind(&user_ids)
         .fetch_all(&mut *conn)
         .await?;
@@ -413,7 +413,7 @@ pub async fn send_task_reminders(
                 // Record it as sent so the pass stops retrying, and clear the
                 // time so the task is not stuck in a retry loop forever.
                 log_sent(&mut *conn, reminder.user_id, Some(reminder.id), "task_reminder").await?;
-                sqlx::query("UPDATE tasks SET reminder_at = NULL, updated_at = now() WHERE id = $1")
+                sql_query!("UPDATE tasks SET reminder_at = NULL, updated_at = now() WHERE id = $1")
                     .bind(reminder.id)
                     .execute(&mut *conn)
                     .await?;
@@ -432,7 +432,7 @@ pub async fn send_task_reminders(
             // it stays until the running client shows the card (deduped by the
             // log above) or the user clears/completes the task.
             if !reminder.inapp {
-                sqlx::query(
+                sql_query!(
                     "UPDATE tasks SET reminder_at = NULL, updated_at = now() WHERE id = $1",
                 )
                 .bind(reminder.id)
@@ -485,7 +485,7 @@ pub async fn send_daily_digests(
     // Dedupe per DAY, not once-ever: only logs from this day count.
     let day_start = day.and_hms_opt(0, 0, 0).expect("valid midnight");
 
-    let already_rows = sqlx::query(
+    let already_rows = sql_query!(
         "SELECT user_id FROM notification_logs WHERE kind = 'digest' AND sent_at >= $1",
     )
     .bind(day_start)
@@ -496,7 +496,7 @@ pub async fn send_daily_digests(
         .filter_map(|row| row.try_get::<Uuid, _>("user_id").ok())
         .collect();
 
-    let target_rows = sqlx::query(
+    let target_rows = sql_query!(
         "SELECT user_id FROM user_notification_prefs WHERE email_digest = true",
     )
     .fetch_all(&mut *conn)
@@ -510,7 +510,7 @@ pub async fn send_daily_digests(
         return Ok(0);
     }
 
-    let user_rows = sqlx::query("SELECT id, email FROM users WHERE id = ANY($1)")
+    let user_rows = sql_query!("SELECT id, email FROM users WHERE id = ANY($1)")
         .bind(&target_ids)
         .fetch_all(&mut *conn)
         .await?;
@@ -521,7 +521,7 @@ pub async fn send_daily_digests(
         users_by_id.insert(id, email);
     }
 
-    let task_rows = sqlx::query(
+    let task_rows = sql_query!(
         "SELECT user_id, title FROM tasks \
          WHERE due_date = $1 AND deleted_at IS NULL \
            AND status::text NOT IN ('done', 'cancelled') \
@@ -621,7 +621,7 @@ mod tests {
     }
 
     async fn count_due_logs(pool: &PgPool, task_id: Uuid) -> i64 {
-        sqlx::query(
+        sql_query!(
             "SELECT COUNT(*)::bigint AS n FROM notification_logs \
              WHERE kind = 'due' AND task_id = $1",
         )
@@ -647,7 +647,7 @@ mod tests {
 
         // Email is off and push is on with no subscriptions, so the pass marks
         // the alert "attempted" (and logs it) without any network call.
-        sqlx::query(
+        sql_query!(
             "INSERT INTO user_notification_prefs \
              (user_id, inapp_reminders, reminder_time, email_reminders, due_alerts, \
               email_digest, push_enabled, sound) \
@@ -661,7 +661,7 @@ mod tests {
         .unwrap();
 
         let due_day = Utc::now().date_naive();
-        let task_id: Uuid = sqlx::query(
+        let task_id: Uuid = sql_query!(
             "INSERT INTO tasks \
              (user_id, parent_task_id, title, description, status, priority, start_date, \
               due_date, start_time, end_time, is_all_day, is_archived, sort_order, reminder_enabled) \
@@ -689,7 +689,7 @@ mod tests {
         tx.commit().await.unwrap();
         assert_eq!(count_due_logs(&pool, task_id).await, 1, "dedupe failed");
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&pool)
             .await
@@ -697,7 +697,7 @@ mod tests {
     }
 
     async fn count_digest_logs(pool: &PgPool, user_id: Uuid) -> i64 {
-        sqlx::query(
+        sql_query!(
             "SELECT COUNT(*)::bigint AS n FROM notification_logs \
              WHERE kind = 'digest' AND user_id = $1 AND task_id IS NULL",
         )
@@ -721,7 +721,7 @@ mod tests {
             .await
             .unwrap();
 
-        sqlx::query(
+        sql_query!(
             "INSERT INTO user_notification_prefs \
              (user_id, inapp_reminders, reminder_time, email_reminders, due_alerts, \
               email_digest, push_enabled, sound) \
@@ -734,7 +734,7 @@ mod tests {
         .unwrap();
 
         let due_day = Utc::now().date_naive();
-        sqlx::query(
+        sql_query!(
             "INSERT INTO tasks \
              (user_id, parent_task_id, title, description, status, priority, start_date, \
               due_date, start_time, end_time, is_all_day, is_archived, sort_order, reminder_enabled) \
@@ -758,7 +758,7 @@ mod tests {
         tx.commit().await.unwrap();
         assert_eq!(count_digest_logs(&pool, user.id).await, 1, "digest dedupe failed");
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&pool)
             .await
@@ -766,7 +766,7 @@ mod tests {
     }
 
     async fn count_task_reminder_logs(pool: &PgPool, task_id: Uuid) -> i64 {
-        sqlx::query(
+        sql_query!(
             "SELECT COUNT(*)::bigint AS n FROM notification_logs \
              WHERE kind = 'task_reminder' AND task_id = $1",
         )
@@ -792,7 +792,7 @@ mod tests {
 
         // Push is enabled with no subscriptions, so the pass records an attempt
         // (and a dedupe log) without any network call.
-        sqlx::query(
+        sql_query!(
             "INSERT INTO user_notification_prefs \
              (user_id, inapp_reminders, reminder_time, email_reminders, due_alerts, \
               email_digest, push_enabled, sound) \
@@ -804,7 +804,7 @@ mod tests {
         .await
         .unwrap();
 
-        let task_id: Uuid = sqlx::query(
+        let task_id: Uuid = sql_query!(
             "INSERT INTO tasks \
              (user_id, parent_task_id, title, description, status, priority, start_date, \
               due_date, start_time, end_time, is_all_day, is_archived, sort_order, \
@@ -837,7 +837,7 @@ mod tests {
         );
 
         // Rescheduling to the future keeps it out of the due scan.
-        sqlx::query("UPDATE tasks SET reminder_at = now() + interval '1 hour' WHERE id = $1")
+        sql_query!("UPDATE tasks SET reminder_at = now() + interval '1 hour' WHERE id = $1")
             .bind(task_id)
             .execute(&pool)
             .await
@@ -851,7 +851,7 @@ mod tests {
             "a future reminder must not send"
         );
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&pool)
             .await
@@ -873,7 +873,7 @@ mod tests {
         let user = crate::user::create_email_user(&pool, email, "not-a-real-hash", None)
             .await
             .unwrap();
-        sqlx::query(
+        sql_query!(
             "INSERT INTO user_notification_prefs \
              (user_id, inapp_reminders, reminder_time, email_reminders, due_alerts, email_digest, push_enabled, sound) \
              VALUES ($1, true, '20:00', true, true, false, true, true) \
@@ -887,7 +887,7 @@ mod tests {
         // More already-delivered in-app reminders than the query's LIMIT. Each
         // keeps reminder_at set (it is also in-app) and gets a log at or after
         // its time, so without the filter they fill the whole scan.
-        sqlx::query(
+        sql_query!(
             "INSERT INTO tasks \
              (user_id, parent_task_id, title, description, status, priority, start_date, due_date, start_time, end_time, is_all_day, is_archived, sort_order, reminder_enabled, reminder_at, reminder_inapp, reminder_email) \
              SELECT $1, NULL, 'Delivered ' || g, NULL, 'todo'::task_status, 0, NULL, NULL, NULL, NULL, false, false, 0, true, now() - ((g + 1) || ' minutes')::interval, true, true \
@@ -897,7 +897,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query(
+        sql_query!(
             "INSERT INTO notification_logs (user_id, task_id, kind) \
              SELECT $1, id, 'task_reminder' FROM tasks \
              WHERE user_id = $1 AND title LIKE 'Delivered %'",
@@ -912,7 +912,7 @@ mod tests {
         // selected with no subscriptions, so the pass can record an attempt
         // without a network call (CI has no mail transport; an email-only
         // reminder would be logged as a failure instead).
-        let pending_id: Uuid = sqlx::query(
+        let pending_id: Uuid = sql_query!(
             "INSERT INTO tasks \
              (user_id, parent_task_id, title, description, status, priority, start_date, due_date, start_time, end_time, is_all_day, is_archived, sort_order, reminder_enabled, reminder_at, reminder_inapp, reminder_email, reminder_push) \
              VALUES ($1, NULL, 'Pending reminder', NULL, 'todo'::task_status, 0, NULL, NULL, NULL, NULL, false, false, 0, true, now() - interval '1 minute', true, true, true) \
@@ -935,7 +935,7 @@ mod tests {
             "a pending reminder must send even when older delivered reminders exist"
         );
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&pool)
             .await

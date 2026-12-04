@@ -18,7 +18,7 @@ pub async fn maintenance_cleanup_once(pool: &PgPool, retention_days: i64) -> u64
     let mut total: u64 = 0;
 
     // token_blacklist has no RLS.
-    match sqlx::query("DELETE FROM token_blacklist WHERE expires_at < now()")
+    match sql_query!("DELETE FROM token_blacklist WHERE expires_at < now()")
         .execute(pool)
         .await
     {
@@ -28,7 +28,7 @@ pub async fn maintenance_cleanup_once(pool: &PgPool, retention_days: i64) -> u64
 
     // refresh_tokens has no RLS; expired rows (including revoked families) are
     // safe to drop once the tokens can no longer be presented.
-    match sqlx::query("DELETE FROM refresh_tokens WHERE expires_at < now()")
+    match sql_query!("DELETE FROM refresh_tokens WHERE expires_at < now()")
         .execute(pool)
         .await
     {
@@ -37,7 +37,7 @@ pub async fn maintenance_cleanup_once(pool: &PgPool, retention_days: i64) -> u64
     }
 
     // ai_cache is FORCE RLS; the system pool bypasses it.
-    match sqlx::query("DELETE FROM ai_cache WHERE expires_at < now()")
+    match sql_query!("DELETE FROM ai_cache WHERE expires_at < now()")
         .execute(pool)
         .await
     {
@@ -46,7 +46,7 @@ pub async fn maintenance_cleanup_once(pool: &PgPool, retention_days: i64) -> u64
     }
 
     // ai_usage is FORCE RLS; the system pool bypasses it.
-    match sqlx::query("DELETE FROM ai_usage WHERE created_at < now() - ($1 * INTERVAL '1 day')")
+    match sql_query!("DELETE FROM ai_usage WHERE created_at < now() - ($1 * INTERVAL '1 day')")
         .bind(retention_days)
         .execute(pool)
         .await
@@ -89,7 +89,7 @@ mod tests {
         let user_id = uuid::Uuid::new_v4();
 
         // Seed one expired and one live token_blacklist row.
-        sqlx::query(
+        sql_query!(
             "INSERT INTO token_blacklist (jti, user_id, expires_at) VALUES \
              ($1, $2, now() - INTERVAL '1 day'), ($3, $2, now() + INTERVAL '1 day')",
         )
@@ -103,13 +103,13 @@ mod tests {
         maintenance_cleanup_once(&pool, 400).await;
 
         let live: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM token_blacklist WHERE jti LIKE $1")
+            sql_query_scalar_infer!("SELECT COUNT(*) FROM token_blacklist WHERE jti LIKE $1")
                 .bind(format!("{marker}-live%"))
                 .fetch_one(&pool)
                 .await
                 .expect("count live");
         let expired: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM token_blacklist WHERE jti LIKE $1")
+            sql_query_scalar_infer!("SELECT COUNT(*) FROM token_blacklist WHERE jti LIKE $1")
                 .bind(format!("{marker}-expired%"))
                 .fetch_one(&pool)
                 .await
@@ -117,7 +117,7 @@ mod tests {
         assert_eq!(live, 1, "unexpired blacklist row must survive");
         assert_eq!(expired, 0, "expired blacklist row must be pruned");
 
-        sqlx::query("DELETE FROM token_blacklist WHERE user_id = $1")
+        sql_query!("DELETE FROM token_blacklist WHERE user_id = $1")
             .bind(user_id)
             .execute(&pool)
             .await

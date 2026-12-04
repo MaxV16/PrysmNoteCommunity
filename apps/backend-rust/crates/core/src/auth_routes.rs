@@ -759,7 +759,7 @@ async fn verify_email(
         return Err(ApiError::BadRequest("Invalid or expired link".into()));
     }
 
-    sqlx::query("UPDATE users SET email_verified = true WHERE id = $1")
+    sql_query!("UPDATE users SET email_verified = true WHERE id = $1")
         .bind(user_id)
         .execute(&state.pool)
         .await
@@ -1357,7 +1357,7 @@ mod tests {
             .unwrap();
         assert_eq!(me.status(), StatusCode::UNAUTHORIZED);
 
-        sqlx::query("DELETE FROM users WHERE email = $1")
+        sql_query!("DELETE FROM users WHERE email = $1")
             .bind(&email)
             .execute(&state.pool)
             .await
@@ -1411,7 +1411,7 @@ mod tests {
 
         // The deletion leaves a non-personal audit tombstone; clear it so the
         // shared smoke database does not accumulate test rows.
-        let _ = sqlx::query("DELETE FROM account_deletions WHERE email_hash = $1")
+        let _ = sql_query!("DELETE FROM account_deletions WHERE email_hash = $1")
             .bind(crate::lifecycle::email_hash(&email))
             .execute(&state.pool)
             .await;
@@ -1449,7 +1449,7 @@ mod tests {
         assert_eq!(refreshed.status(), StatusCode::OK);
         assert!(access_cookie(&refreshed).is_some());
 
-        let _ = sqlx::query("DELETE FROM users WHERE email = $1")
+        let _ = sql_query!("DELETE FROM users WHERE email = $1")
             .bind(&email)
             .execute(&state.pool)
             .await;
@@ -1506,7 +1506,7 @@ mod tests {
         assert_eq!(advanced.status(), StatusCode::OK);
 
         // Age the rotation past the tolerance so the old copy is a stale replay.
-        sqlx::query(
+        sql_query!(
             "UPDATE refresh_tokens SET rotated_at = now() - interval '2 hours' \
              WHERE token_hash = $1",
         )
@@ -1560,16 +1560,16 @@ mod tests {
         .await;
         assert_eq!(after.status(), StatusCode::OK);
 
-        let user_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        let user_id: Uuid = sql_query_scalar_infer!("SELECT id FROM users WHERE email = $1")
             .bind(&email)
             .fetch_one(&state.pool)
             .await
             .expect("user id");
-        let _ = sqlx::query("DELETE FROM refresh_tokens WHERE user_id = $1")
+        let _ = sql_query!("DELETE FROM refresh_tokens WHERE user_id = $1")
             .bind(user_id)
             .execute(&state.pool)
             .await;
-        let _ = sqlx::query("DELETE FROM users WHERE id = $1")
+        let _ = sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user_id)
             .execute(&state.pool)
             .await;
@@ -1627,7 +1627,7 @@ mod tests {
             .unwrap();
         assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
 
-        let _ = sqlx::query("DELETE FROM users WHERE email = $1")
+        let _ = sql_query!("DELETE FROM users WHERE email = $1")
             .bind(&email)
             .execute(&state.pool)
             .await;
@@ -1672,7 +1672,7 @@ mod tests {
             .unwrap();
         assert_eq!(me.status(), StatusCode::OK);
 
-        sqlx::query("DELETE FROM users WHERE email = $1")
+        sql_query!("DELETE FROM users WHERE email = $1")
             .bind(&email)
             .execute(&state.pool)
             .await
@@ -1701,7 +1701,7 @@ mod tests {
         .await;
         assert_eq!(logged_in.status(), StatusCode::UNAUTHORIZED);
 
-        sqlx::query("DELETE FROM users WHERE email = $1")
+        sql_query!("DELETE FROM users WHERE email = $1")
             .bind(&email)
             .execute(&state.pool)
             .await
@@ -1748,12 +1748,12 @@ mod tests {
         .await;
         assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(created.id)
             .execute(&state.pool)
             .await
             .expect("cleanup");
-        sqlx::query("DELETE FROM token_blacklist WHERE jti = $1")
+        sql_query!("DELETE FROM token_blacklist WHERE jti = $1")
             .bind(&claims.jti)
             .execute(&state.pool)
             .await
@@ -1801,7 +1801,7 @@ mod tests {
         assert!(access_cookie(&verified).is_some());
 
         let is_verified: bool =
-            sqlx::query_scalar("SELECT email_verified FROM users WHERE id = $1")
+            sql_query_scalar_infer!("SELECT email_verified FROM users WHERE id = $1")
                 .bind(created.id)
                 .fetch_one(&state.pool)
                 .await
@@ -1846,7 +1846,7 @@ mod tests {
         .await;
         assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(created.id)
             .execute(&state.pool)
             .await
@@ -1923,7 +1923,7 @@ mod tests {
         // Age the rotation past the tolerance while `first` is still the newest
         // rotation: the app lost the Set-Cookie, so this must be accepted.
         let hash = crate::api_token::hash_token(&first_value);
-        sqlx::query(
+        sql_query!(
             "UPDATE refresh_tokens SET rotated_at = now() - interval '2 minutes' \
              WHERE token_hash = $1",
         )
@@ -1950,7 +1950,7 @@ mod tests {
         .await;
         assert_eq!(moved_on.status(), StatusCode::OK);
 
-        sqlx::query(
+        sql_query!(
             "UPDATE refresh_tokens SET rotated_at = now() - interval '2 hours' \
              WHERE token_hash = $1",
         )
@@ -1996,16 +1996,16 @@ mod tests {
         .await;
         assert_eq!(family_dead.status(), StatusCode::UNAUTHORIZED);
 
-        let user_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        let user_id: Uuid = sql_query_scalar_infer!("SELECT id FROM users WHERE email = $1")
             .bind(&email)
             .fetch_one(&state.pool)
             .await
             .expect("user id");
-        let _ = sqlx::query("DELETE FROM refresh_tokens WHERE user_id = $1")
+        let _ = sql_query!("DELETE FROM refresh_tokens WHERE user_id = $1")
             .bind(user_id)
             .execute(&state.pool)
             .await;
-        let _ = sqlx::query("DELETE FROM users WHERE id = $1")
+        let _ = sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user_id)
             .execute(&state.pool)
             .await;
@@ -2098,13 +2098,13 @@ mod tests {
             .unwrap();
         assert_eq!(still_ok.status(), StatusCode::OK);
 
-        let _ = sqlx::query(
+        let _ = sql_query!(
             "DELETE FROM refresh_tokens WHERE user_id = (SELECT id FROM users WHERE email = $1)",
         )
         .bind(&email)
         .execute(&state.pool)
         .await;
-        let _ = sqlx::query("DELETE FROM users WHERE email = $1")
+        let _ = sql_query!("DELETE FROM users WHERE email = $1")
             .bind(&email)
             .execute(&state.pool)
             .await;
@@ -2168,13 +2168,13 @@ mod tests {
         assert_eq!(success.status(), StatusCode::OK);
         assert!(!login_backoff_active(&email).await);
 
-        let _ = sqlx::query(
+        let _ = sql_query!(
             "DELETE FROM refresh_tokens WHERE user_id = (SELECT id FROM users WHERE email = $1)",
         )
         .bind(&email)
         .execute(&state.pool)
         .await;
-        let _ = sqlx::query("DELETE FROM users WHERE email = $1")
+        let _ = sql_query!("DELETE FROM users WHERE email = $1")
             .bind(&email)
             .execute(&state.pool)
             .await;
@@ -2235,13 +2235,13 @@ mod tests {
             "responses must be indistinguishable"
         );
 
-        let _ = sqlx::query(
+        let _ = sql_query!(
             "DELETE FROM refresh_tokens WHERE user_id = (SELECT id FROM users WHERE email = $1)",
         )
         .bind(&known)
         .execute(&state.pool)
         .await;
-        let _ = sqlx::query("DELETE FROM users WHERE email = $1")
+        let _ = sql_query!("DELETE FROM users WHERE email = $1")
             .bind(&known)
             .execute(&state.pool)
             .await;

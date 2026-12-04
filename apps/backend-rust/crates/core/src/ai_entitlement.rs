@@ -157,7 +157,7 @@ pub async fn record_usage(
     output_tokens: i64,
     cached_input_tokens: i64,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    sql_query!(
         "INSERT INTO ai_usage (user_id, provider, month, input_tokens, output_tokens, \
          cached_input_tokens) VALUES ($1, $2, $3, $4, $5, $6)",
     )
@@ -183,7 +183,7 @@ pub async fn record_usage_conn(
     output_tokens: i64,
     cached_input_tokens: i64,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    sql_query!(
         "INSERT INTO ai_usage (user_id, provider, month, input_tokens, output_tokens, \
          cached_input_tokens) VALUES ($1, $2, $3, $4, $5, $6)",
     )
@@ -204,7 +204,7 @@ pub async fn monthly_usage(
     user_id: Uuid,
     provider: &str,
 ) -> Result<i64, sqlx::Error> {
-    let row = sqlx::query(
+    let row = sql_query!(
         "SELECT COALESCE(SUM(input_tokens + output_tokens + cached_input_tokens), 0)::bigint AS total \
          FROM ai_usage WHERE user_id = $1 AND provider = $2 AND month >= $3",
     )
@@ -224,7 +224,7 @@ pub async fn monthly_usage_conn(
     user_id: Uuid,
     provider: &str,
 ) -> Result<i64, sqlx::Error> {
-    let row = sqlx::query(
+    let row = sql_query!(
         "SELECT COALESCE(SUM(input_tokens + output_tokens + cached_input_tokens), 0)::bigint AS total \
          FROM ai_usage WHERE user_id = $1 AND provider = $2 AND month >= $3",
     )

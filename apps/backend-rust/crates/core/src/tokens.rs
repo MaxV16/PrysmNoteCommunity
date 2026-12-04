@@ -211,7 +211,7 @@ mod tests {
         let (status, _) = call(&app, "DELETE", &format!("/api/tokens/{id}"), &token, None).await;
         assert_eq!(status, StatusCode::OK);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

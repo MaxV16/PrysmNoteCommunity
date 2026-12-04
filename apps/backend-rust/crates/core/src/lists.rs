@@ -95,7 +95,7 @@ async fn get_owned_list(
     list_id: Uuid,
     user_id: Uuid,
 ) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
-    sqlx::query("SELECT id, name, position, created_at, updated_at FROM lists WHERE id = $1 AND user_id = $2")
+    sql_query!("SELECT id, name, position, created_at, updated_at FROM lists WHERE id = $1 AND user_id = $2")
         .bind(list_id)
         .bind(user_id)
         .fetch_optional(&mut *conn)
@@ -118,7 +118,7 @@ async fn list_lists(
     let mut tx = state.pool.begin().await.map_err(db_error)?;
     db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
     crate::task::default_list_id(&mut *tx, user.user_id).await.map_err(db_error)?;
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id, name, position, created_at, updated_at FROM lists WHERE user_id = $1 \
          ORDER BY position, created_at",
     )
@@ -150,7 +150,7 @@ async fn create_list(
     }
     let mut tx = state.pool.begin().await.map_err(db_error)?;
     db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM lists WHERE user_id = $1")
+    let count: i64 = sql_query_scalar_infer!("SELECT COUNT(*) FROM lists WHERE user_id = $1")
         .bind(user.user_id)
         .fetch_one(&mut *tx)
         .await
@@ -159,12 +159,12 @@ async fn create_list(
         return Err(ApiError::BadRequest("List limit reached (200)".to_string()));
     }
     let max_pos: Option<i32> =
-        sqlx::query_scalar("SELECT MAX(position) FROM lists WHERE user_id = $1")
+        sql_query_scalar_infer!("SELECT MAX(position) FROM lists WHERE user_id = $1")
             .bind(user.user_id)
             .fetch_one(&mut *tx)
             .await
             .map_err(db_error)?;
-    let row = sqlx::query(
+    let row = sql_query!(
         "INSERT INTO lists (user_id, name, position) VALUES ($1, $2, $3) \
          RETURNING id, name, position, created_at, updated_at",
     )
@@ -213,7 +213,7 @@ async fn update_list(
         ));
     }
     if let Some(name) = &req.name {
-        sqlx::query("UPDATE lists SET name = $1 WHERE id = $2")
+        sql_query!("UPDATE lists SET name = $1 WHERE id = $2")
             .bind(name)
             .bind(list_id)
             .execute(&mut *tx)
@@ -221,7 +221,7 @@ async fn update_list(
             .map_err(db_error)?;
     }
     if let Some(position) = req.position {
-        sqlx::query("UPDATE lists SET position = $1 WHERE id = $2")
+        sql_query!("UPDATE lists SET position = $1 WHERE id = $2")
             .bind(position)
             .bind(list_id)
             .execute(&mut *tx)
@@ -262,14 +262,14 @@ async fn delete_list(
     let default_id = crate::task::default_list_id(&mut *tx, user.user_id)
         .await
         .map_err(db_error)?;
-    sqlx::query("UPDATE tasks SET list_id = $1 WHERE list_id = $2 AND user_id = $3")
+    sql_query!("UPDATE tasks SET list_id = $1 WHERE list_id = $2 AND user_id = $3")
         .bind(default_id)
         .bind(list_id)
         .bind(user.user_id)
         .execute(&mut *tx)
         .await
         .map_err(db_error)?;
-    sqlx::query("DELETE FROM lists WHERE id = $1")
+    sql_query!("DELETE FROM lists WHERE id = $1")
         .bind(list_id)
         .execute(&mut *tx)
         .await
@@ -399,7 +399,7 @@ mod tests {
         let res = call(app.clone(), "DELETE", &format!("/api/lists/{work_id}"), &token, None).await;
         assert_eq!(res.status(), StatusCode::OK);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

@@ -41,7 +41,7 @@ pub async fn get_cached_response(
     provider: &str,
     cache_key: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
-    let row = sqlx::query(
+    let row = sql_query!(
         "SELECT response FROM ai_cache WHERE user_id = $1 AND provider = $2 \
          AND cache_key = $3 AND expires_at > now() ORDER BY created_at DESC LIMIT 1",
     )
@@ -65,7 +65,7 @@ pub async fn cache_response(
     cache_key: &str,
     response: &Value,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    sql_query!(
         "INSERT INTO ai_cache (user_id, provider, cache_key, response, expires_at) \
          VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))",
     )
@@ -81,7 +81,7 @@ pub async fn cache_response(
 
 /// Delete expired rows.
 pub async fn purge_expired(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM ai_cache WHERE expires_at <= now()")
+    sql_query!("DELETE FROM ai_cache WHERE expires_at <= now()")
         .execute(&mut *conn)
         .await?;
     Ok(())

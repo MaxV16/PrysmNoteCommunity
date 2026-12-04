@@ -351,7 +351,7 @@ mod tests {
         let missing = call(app.clone(), "GET", "/api/keys/openai/key", Some(&token), None).await;
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -390,7 +390,7 @@ mod tests {
         .await;
         assert_eq!(short.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

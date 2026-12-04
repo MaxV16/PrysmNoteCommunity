@@ -11,7 +11,7 @@ pub async fn add(
     user_id: Uuid,
     expires_at: i64,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    sql_query!(
         "INSERT INTO token_blacklist (jti, user_id, expires_at) \
          VALUES ($1, $2, to_timestamp($3::double precision)) \
          ON CONFLICT (jti) DO NOTHING",
@@ -36,7 +36,7 @@ pub async fn add_once(
     user_id: Uuid,
     expires_at: i64,
 ) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query(
+    let result = sql_query!(
         "INSERT INTO token_blacklist (jti, user_id, expires_at) \
          VALUES ($1, $2, to_timestamp($3::double precision)) \
          ON CONFLICT (jti) DO NOTHING",
@@ -54,7 +54,7 @@ pub async fn add_once(
 
 /// True when the token id is blacklisted and not yet expired.
 pub async fn contains(pool: &PgPool, jti: &str) -> Result<bool, sqlx::Error> {
-    let row = sqlx::query("SELECT 1 FROM token_blacklist WHERE jti = $1 AND expires_at > now()")
+    let row = sql_query!("SELECT 1 FROM token_blacklist WHERE jti = $1 AND expires_at > now()")
         .bind(jti)
         .fetch_optional(pool)
         .await?;

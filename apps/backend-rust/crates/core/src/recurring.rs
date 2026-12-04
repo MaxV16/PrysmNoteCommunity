@@ -89,7 +89,7 @@ async fn insert_occurrence(
     template: &Task,
     date: NaiveDate,
 ) -> Result<(), sqlx::Error> {
-    let row = sqlx::query(
+    let row = sql_query!(
         "INSERT INTO tasks (user_id, parent_task_id, recurrence_parent_id, board_section_id, \
          title, description, status, priority, start_date, due_date, start_time, end_time, \
          is_all_day, estimated_minutes, is_archived, sort_order, reminder_enabled, list_id) \
@@ -111,7 +111,7 @@ async fn insert_occurrence(
     .fetch_one(&mut *conn)
     .await?;
     let occurrence_id: Uuid = row.try_get("id")?;
-    sqlx::query(
+    sql_query!(
         "INSERT INTO task_tags (task_id, tag_id) \
          SELECT $1, tag_id FROM task_tags WHERE task_id = $2",
     )
@@ -127,7 +127,7 @@ async fn existing_occurrence_dates(
     conn: &mut PgConnection,
     parent_id: Uuid,
 ) -> Result<HashSet<NaiveDate>, sqlx::Error> {
-    let rows = sqlx::query("SELECT start_date FROM tasks WHERE recurrence_parent_id = $1")
+    let rows = sql_query!("SELECT start_date FROM tasks WHERE recurrence_parent_id = $1")
         .bind(parent_id)
         .fetch_all(&mut *conn)
         .await?;
@@ -157,7 +157,7 @@ pub async fn expand_task_occurrences(
     let start = match template.start_date {
         Some(start) => start,
         None => {
-            sqlx::query("UPDATE tasks SET start_date = $2 WHERE id = $1")
+            sql_query!("UPDATE tasks SET start_date = $2 WHERE id = $1")
                 .bind(template.id)
                 .bind(today)
                 .execute(&mut *conn)
@@ -205,7 +205,7 @@ pub async fn expand_task_occurrences_for_range(
     let start = match template.start_date {
         Some(start) => start,
         None => {
-            sqlx::query("UPDATE tasks SET start_date = $2 WHERE id = $1")
+            sql_query!("UPDATE tasks SET start_date = $2 WHERE id = $1")
                 .bind(template.id)
                 .bind(today)
                 .execute(&mut *conn)
@@ -258,7 +258,7 @@ pub async fn expand_recurring_for_range(
          AND deleted_at IS NULL AND (recurrence_end_date IS NULL OR recurrence_end_date >= $1) \
          AND ($2::uuid IS NULL OR user_id = $2)"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sql_query!(&sql)
         .bind(from)
         .bind(user_id)
         .fetch_all(&mut *conn)
@@ -295,7 +295,7 @@ pub async fn expand_recurring_tasks(
          AND ($2::uuid IS NULL OR user_id = $2) \
          AND (recurrence_last_expanded_at IS NULL OR recurrence_last_expanded_at < $3)"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sql_query!(&sql)
         .bind(today)
         .bind(user_id)
         .bind(cutoff)
@@ -309,7 +309,7 @@ pub async fn expand_recurring_tasks(
         }
         match expand_task_occurrences(conn, &template).await {
             Ok(created) => {
-                sqlx::query("UPDATE tasks SET recurrence_last_expanded_at = now() WHERE id = $1")
+                sql_query!("UPDATE tasks SET recurrence_last_expanded_at = now() WHERE id = $1")
                     .bind(template.id)
                     .execute(&mut *conn)
                     .await?;

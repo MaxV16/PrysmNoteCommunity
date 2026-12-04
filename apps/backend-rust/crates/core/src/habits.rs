@@ -110,13 +110,13 @@ async fn habit_json(
 ) -> Result<Value, sqlx::Error> {
     let rows = if lookback {
         let cutoff = Utc::now().date_naive() - Duration::days(STREAK_LOOKBACK_DAYS);
-        sqlx::query("SELECT completed_at FROM habit_logs WHERE habit_id = $1 AND completed_at >= $2")
+        sql_query!("SELECT completed_at FROM habit_logs WHERE habit_id = $1 AND completed_at >= $2")
             .bind(id)
             .bind(cutoff)
             .fetch_all(&mut *conn)
             .await?
     } else {
-        sqlx::query("SELECT completed_at FROM habit_logs WHERE habit_id = $1")
+        sql_query!("SELECT completed_at FROM habit_logs WHERE habit_id = $1")
             .bind(id)
             .fetch_all(&mut *conn)
             .await?
@@ -149,7 +149,7 @@ pub(crate) async fn svc_list_habits(
         .await
         .map_err(db_error)?;
 
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id, title, frequency, target_count, color, created_at FROM habits WHERE user_id = $1",
     )
     .bind(user_id)
@@ -161,7 +161,7 @@ pub(crate) async fn svc_list_habits(
     let cutoff = Utc::now().date_naive() - Duration::days(STREAK_LOOKBACK_DAYS);
     let mut logs: std::collections::HashMap<Uuid, Vec<NaiveDate>> = std::collections::HashMap::new();
     if !ids.is_empty() {
-        let log_rows = sqlx::query(
+        let log_rows = sql_query!(
             "SELECT habit_id, completed_at FROM habit_logs WHERE habit_id = ANY($1) AND completed_at >= $2",
         )
         .bind(&ids)
@@ -217,7 +217,7 @@ pub(crate) async fn svc_create_habit(
         .await
         .map_err(db_error)?;
 
-    let row = sqlx::query(
+    let row = sql_query!(
         "INSERT INTO habits (user_id, title, frequency, target_count, color)
          VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at",
     )
@@ -265,7 +265,7 @@ pub(crate) async fn svc_update_habit(
         .await
         .map_err(db_error)?;
 
-    let existing = sqlx::query("SELECT id FROM habits WHERE id = $1 AND user_id = $2")
+    let existing = sql_query!("SELECT id FROM habits WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(user_id)
         .fetch_optional(&mut *tx)
@@ -277,7 +277,7 @@ pub(crate) async fn svc_update_habit(
     }
 
     if let Some(title) = &payload.title {
-        sqlx::query("UPDATE habits SET title = $1 WHERE id = $2")
+        sql_query!("UPDATE habits SET title = $1 WHERE id = $2")
             .bind(title)
             .bind(id)
             .execute(&mut *tx)
@@ -285,7 +285,7 @@ pub(crate) async fn svc_update_habit(
             .map_err(db_error)?;
     }
     if let Some(frequency) = &payload.frequency {
-        sqlx::query("UPDATE habits SET frequency = $1 WHERE id = $2")
+        sql_query!("UPDATE habits SET frequency = $1 WHERE id = $2")
             .bind(frequency)
             .bind(id)
             .execute(&mut *tx)
@@ -293,7 +293,7 @@ pub(crate) async fn svc_update_habit(
             .map_err(db_error)?;
     }
     if let Some(target_count) = payload.target_count {
-        sqlx::query("UPDATE habits SET target_count = $1 WHERE id = $2")
+        sql_query!("UPDATE habits SET target_count = $1 WHERE id = $2")
             .bind(target_count)
             .bind(id)
             .execute(&mut *tx)
@@ -301,7 +301,7 @@ pub(crate) async fn svc_update_habit(
             .map_err(db_error)?;
     }
     if let Some(color) = &payload.color {
-        sqlx::query("UPDATE habits SET color = $1 WHERE id = $2")
+        sql_query!("UPDATE habits SET color = $1 WHERE id = $2")
             .bind(color)
             .bind(id)
             .execute(&mut *tx)
@@ -309,7 +309,7 @@ pub(crate) async fn svc_update_habit(
             .map_err(db_error)?;
     }
 
-    let row = sqlx::query(
+    let row = sql_query!(
         "SELECT title, frequency, target_count, color, created_at FROM habits WHERE id = $1",
     )
     .bind(id)
@@ -355,7 +355,7 @@ pub(crate) async fn svc_delete_habit(
         .await
         .map_err(db_error)?;
 
-    let result = sqlx::query("DELETE FROM habits WHERE id = $1 AND user_id = $2")
+    let result = sql_query!("DELETE FROM habits WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(user_id)
         .execute(&mut *tx)
@@ -392,7 +392,7 @@ pub(crate) async fn svc_toggle_habit_log(
         .await
         .map_err(db_error)?;
 
-    let existing = sqlx::query("SELECT id FROM habits WHERE id = $1 AND user_id = $2")
+    let existing = sql_query!("SELECT id FROM habits WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(user_id)
         .fetch_optional(&mut *tx)
@@ -404,7 +404,7 @@ pub(crate) async fn svc_toggle_habit_log(
     }
 
     let today = Utc::now().date_naive();
-    let existing_log = sqlx::query("SELECT id FROM habit_logs WHERE habit_id = $1 AND completed_at = $2")
+    let existing_log = sql_query!("SELECT id FROM habit_logs WHERE habit_id = $1 AND completed_at = $2")
         .bind(id)
         .bind(today)
         .fetch_optional(&mut *tx)
@@ -412,7 +412,7 @@ pub(crate) async fn svc_toggle_habit_log(
         .map_err(db_error)?;
 
     let logged = if existing_log.is_some() {
-        sqlx::query("DELETE FROM habit_logs WHERE habit_id = $1 AND completed_at = $2")
+        sql_query!("DELETE FROM habit_logs WHERE habit_id = $1 AND completed_at = $2")
             .bind(id)
             .bind(today)
             .execute(&mut *tx)
@@ -420,7 +420,7 @@ pub(crate) async fn svc_toggle_habit_log(
             .map_err(db_error)?;
         false
     } else {
-        sqlx::query("INSERT INTO habit_logs (habit_id, user_id, completed_at) VALUES ($1, $2, $3)")
+        sql_query!("INSERT INTO habit_logs (habit_id, user_id, completed_at) VALUES ($1, $2, $3)")
             .bind(id)
             .bind(user_id)
             .bind(today)
@@ -430,7 +430,7 @@ pub(crate) async fn svc_toggle_habit_log(
         true
     };
 
-    let rows = sqlx::query("SELECT completed_at FROM habit_logs WHERE habit_id = $1")
+    let rows = sql_query!("SELECT completed_at FROM habit_logs WHERE habit_id = $1")
         .bind(id)
         .fetch_all(&mut *tx)
         .await
@@ -471,7 +471,7 @@ pub(crate) async fn svc_get_habit_logs(
         .await
         .map_err(db_error)?;
 
-    let existing = sqlx::query("SELECT id FROM habits WHERE id = $1 AND user_id = $2")
+    let existing = sql_query!("SELECT id FROM habits WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(user_id)
         .fetch_optional(&mut *tx)
@@ -482,7 +482,7 @@ pub(crate) async fn svc_get_habit_logs(
         return Err(ApiError::NotFound("Habit not found".to_string()));
     }
 
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id, completed_at, created_at FROM habit_logs
          WHERE habit_id = $1
            AND ($2::date IS NULL OR completed_at >= $2)
@@ -623,7 +623,7 @@ mod tests {
         let res = call(&app, "DELETE", &format!("/api/habits/{habit_id}"), &token, None).await;
         assert_eq!(res.status(), StatusCode::OK);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

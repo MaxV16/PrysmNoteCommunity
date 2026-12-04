@@ -426,7 +426,7 @@ fn parse_reminder_at(value: Option<&str>) -> Result<Option<DateTime<Utc>>, ApiEr
 
 async fn list_owned(conn: &mut PgConnection, id: Uuid, user_id: Uuid) -> Result<bool, sqlx::Error> {
     Ok(
-        sqlx::query_scalar::<_, i32>("SELECT 1 FROM lists WHERE id = $1 AND user_id = $2")
+        sql_query_scalar!(i32, "SELECT 1 FROM lists WHERE id = $1 AND user_id = $2")
             .bind(id)
             .bind(user_id)
             .fetch_optional(&mut *conn)
@@ -441,7 +441,7 @@ async fn section_owned(
     user_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
     Ok(
-        sqlx::query_scalar::<_, i32>("SELECT 1 FROM board_sections WHERE id = $1 AND user_id = $2")
+        sql_query_scalar!(i32, "SELECT 1 FROM board_sections WHERE id = $1 AND user_id = $2")
             .bind(id)
             .bind(user_id)
             .fetch_optional(&mut *conn)
@@ -452,7 +452,7 @@ async fn section_owned(
 
 async fn tag_owned(conn: &mut PgConnection, id: Uuid, user_id: Uuid) -> Result<bool, sqlx::Error> {
     Ok(
-        sqlx::query_scalar::<_, i32>("SELECT 1 FROM tags WHERE id = $1 AND user_id = $2")
+        sql_query_scalar!(i32, "SELECT 1 FROM tags WHERE id = $1 AND user_id = $2")
             .bind(id)
             .bind(user_id)
             .fetch_optional(&mut *conn)
@@ -468,7 +468,7 @@ async fn task_active(
 ) -> Result<bool, sqlx::Error> {
     let access = task::access_condition(2);
     let sql = format!("SELECT 1 FROM tasks WHERE id = $1 AND {access} AND deleted_at IS NULL");
-    Ok(sqlx::query_scalar::<_, i32>(&sql)
+    Ok(sql_query_scalar!(i32, &sql)
         .bind(id)
         .bind(user_id)
         .fetch_optional(&mut *conn)
@@ -537,7 +537,7 @@ async fn insert_task(
         start_date = Some(Utc::now().date_naive());
     }
     task::validate_order(start_date, new.due_date, new.start_time, new.end_time)?;
-    let row = sqlx::query(
+    let row = sql_query!(
         "INSERT INTO tasks (user_id, parent_task_id, board_section_id, title, description, \
          status, priority, start_date, due_date, start_time, end_time, recurrence_rule, \
          recurrence_end_date, estimated_minutes, list_id, reminder_enabled, is_all_day, \
@@ -572,7 +572,7 @@ async fn insert_task(
 }
 
 pub(crate) async fn persist_task(conn: &mut PgConnection, t: &Task) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    sql_query!(
         "UPDATE tasks SET parent_task_id = $2, board_section_id = $3, board_order = $4, \
          title = $5, description = $6, status = $7::task_status, priority = $8, start_date = $9, \
          due_date = $10, start_time = $11, end_time = $12, is_all_day = $13, \
@@ -626,7 +626,7 @@ async fn apply_delete(
              ON t.parent_task_id = tree.id OR t.recurrence_parent_id = tree.id \
          ) UPDATE tasks SET deleted_at = {value}, updated_at = now() WHERE id IN (SELECT id FROM tree)"
     );
-    let result = sqlx::query(&sql)
+    let result = sql_query!(&sql)
         .bind(root)
         .bind(user_id)
         .execute(&mut *conn)
@@ -763,7 +763,7 @@ fn validate_update(req: UpdateTaskRequest) -> Result<TaskPatch, ApiError> {
 
 /// Next `sort_order` for a new subtask under `parent_id` (Python `next_sort_order`).
 async fn next_sort_order(conn: &mut PgConnection, parent_id: Uuid) -> Result<i32, sqlx::Error> {
-    let max: i32 = sqlx::query_scalar(
+    let max: i32 = sql_query_scalar_infer!(
         "SELECT COALESCE(MAX(sort_order), -1) FROM tasks WHERE parent_task_id = $1",
     )
     .bind(parent_id)
@@ -1050,7 +1050,7 @@ async fn list_tasks(
              (start_date >= $2 AND start_date <= $3) OR (due_date >= $2 AND due_date <= $3) OR \
              (start_date <= $2 AND due_date >= $3)) ORDER BY start_date"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sql_query!(&sql)
             .bind(user.user_id)
             .bind(from)
             .bind(to)
@@ -1075,7 +1075,7 @@ async fn list_tasks(
              AND ($3::uuid IS NULL OR list_id = $3) AND updated_at > $4 \
              ORDER BY updated_at ASC, id ASC LIMIT $5 OFFSET $6"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sql_query!(&sql)
             .bind(user.user_id)
             .bind(params.include_deleted)
             .bind(list_id)
@@ -1100,7 +1100,7 @@ async fn list_tasks(
              AND ($3::uuid IS NULL OR list_id = $3) \
              ORDER BY created_at DESC, id DESC LIMIT $4 OFFSET $5"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sql_query!(&sql)
             .bind(user.user_id)
             .bind(params.include_deleted)
             .bind(list_id)
@@ -1200,7 +1200,7 @@ pub(crate) async fn svc_create_task(
             {
                 return Err(ApiError::BadRequest(format!("Tag not found: {tag_id}")));
             }
-            sqlx::query(
+            sql_query!(
                 "INSERT INTO task_tags (task_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
             )
             .bind(id)
@@ -1265,13 +1265,13 @@ pub(crate) async fn svc_update_task(
                 return Err(ApiError::BadRequest(format!("Tag not found: {tag_id}")));
             }
         }
-        sqlx::query("DELETE FROM task_tags WHERE task_id = $1")
+        sql_query!("DELETE FROM task_tags WHERE task_id = $1")
             .bind(id)
             .execute(&mut *tx)
             .await
             .map_err(db_error)?;
         for tag_id in tag_ids {
-            sqlx::query(
+            sql_query!(
                 "INSERT INTO task_tags (task_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
             )
             .bind(id)
@@ -1349,7 +1349,7 @@ pub(crate) async fn svc_delete_task_permanent(
            ON t.parent_task_id = tree.id OR t.recurrence_parent_id = tree.id) \
          DELETE FROM tasks WHERE id IN (SELECT id FROM tree)"
     );
-    sqlx::query(&sql)
+    sql_query!(&sql)
         .bind(id)
         .bind(user_id)
         .execute(&mut *tx)
@@ -1470,7 +1470,7 @@ async fn stop_recurrence(
         .ok_or_else(|| ApiError::NotFound("Task not found".to_string()))?;
     let template_id = task.recurrence_parent_id.unwrap_or(task.id);
     let today = Utc::now().date_naive();
-    sqlx::query(
+    sql_query!(
         "UPDATE tasks SET recurrence_end_date = $2, updated_at = now() \
          WHERE id = $1 AND user_id = $3 AND recurrence_rule IS NOT NULL",
     )
@@ -1480,7 +1480,7 @@ async fn stop_recurrence(
     .execute(&mut *tx)
     .await
     .map_err(db_error)?;
-    let removed = sqlx::query(
+    let removed = sql_query!(
         "UPDATE tasks SET deleted_at = now(), updated_at = now() \
          WHERE recurrence_parent_id = $1 AND user_id = $2 AND start_date > $3 \
          AND deleted_at IS NULL",
@@ -1509,7 +1509,7 @@ pub async fn purge_trash(
 ) -> Result<u32, sqlx::Error> {
     let result = match user_id {
         Some(user_id) => {
-            sqlx::query(
+            sql_query!(
                 "WITH RECURSIVE expired AS ( \
                    SELECT id FROM tasks WHERE user_id = $2 AND deleted_at IS NOT NULL \
                    AND deleted_at < now() - ($1 * INTERVAL '1 day') \
@@ -1523,7 +1523,7 @@ pub async fn purge_trash(
             .await?
         }
         None => {
-            sqlx::query(
+            sql_query!(
                 "WITH RECURSIVE expired AS ( \
                    SELECT id FROM tasks WHERE deleted_at IS NOT NULL \
                    AND deleted_at < now() - ($1 * INTERVAL '1 day') \
@@ -1575,7 +1575,7 @@ async fn list_trash(
         "SELECT {COLUMNS} FROM tasks WHERE {access} AND deleted_at IS NOT NULL \
          ORDER BY deleted_at DESC LIMIT 500"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sql_query!(&sql)
         .bind(user.user_id)
         .fetch_all(&mut *tx)
         .await
@@ -1604,7 +1604,7 @@ async fn empty_trash(
     // teammate: `access_condition` here would let any member of the team wipe
     // another user's trashed tasks.
     let sql = "DELETE FROM tasks WHERE user_id = $1 AND deleted_at IS NOT NULL";
-    let result = sqlx::query(&sql)
+    let result = sql_query!(&sql)
         .bind(user.user_id)
         .execute(&mut *tx)
         .await
@@ -1629,7 +1629,7 @@ async fn batch_delete(
         "UPDATE tasks SET deleted_at = now(), updated_at = now() WHERE {access} AND deleted_at IS NULL \
          AND id = ANY($2)"
     );
-    let result = sqlx::query(&sql)
+    let result = sql_query!(&sql)
         .bind(user.user_id)
         .bind(&ids)
         .execute(&mut *tx)
@@ -1655,7 +1655,7 @@ async fn batch_restore(
         "UPDATE tasks SET deleted_at = NULL, updated_at = now() WHERE {access} AND deleted_at IS NOT NULL \
          AND id = ANY($2)"
     );
-    let result = sqlx::query(&sql)
+    let result = sql_query!(&sql)
         .bind(user.user_id)
         .bind(&ids)
         .execute(&mut *tx)
@@ -1683,7 +1683,7 @@ async fn batch_set_date(
         "UPDATE tasks SET start_date = $3, due_date = $3, updated_at = now() WHERE {access} AND deleted_at IS NULL \
          AND id = ANY($2)"
     );
-    let result = sqlx::query(&sql)
+    let result = sql_query!(&sql)
         .bind(user.user_id)
         .bind(&ids)
         .bind(date)
@@ -1724,7 +1724,7 @@ async fn batch_reschedule(
         updated_at = now() \
         WHERE {access} AND deleted_at IS NULL AND id = ANY($2)"
     );
-    let result = sqlx::query(&sql)
+    let result = sql_query!(&sql)
         .bind(user.user_id)
         .bind(&ids)
         .bind(req.delta_days)
@@ -1848,7 +1848,7 @@ async fn batch_create(
     let explicit: Vec<Uuid> = parsed.iter().filter_map(|n| n.list_id).collect();
     if !explicit.is_empty() {
         let owned: Vec<Uuid> =
-            sqlx::query_scalar("SELECT id FROM lists WHERE user_id = $1 AND id = ANY($2)")
+            sql_query_scalar_infer!("SELECT id FROM lists WHERE user_id = $1 AND id = ANY($2)")
                 .bind(user.user_id)
                 .bind(&explicit)
                 .fetch_all(&mut *tx)
@@ -1983,7 +1983,7 @@ async fn date_range(
          (start_date >= $2 AND start_date <= $3) OR (due_date >= $2 AND due_date <= $3) OR \
          (start_date <= $2 AND due_date >= $3)) ORDER BY start_date"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sql_query!(&sql)
         .bind(user.user_id)
         .bind(from)
         .bind(to)
@@ -2030,7 +2030,7 @@ async fn upcoming_deadlines(
          AND due_date >= CURRENT_DATE AND due_date <= (CURRENT_DATE + ($2 * INTERVAL '1 day'))::date \
          ORDER BY due_date ASC, priority DESC"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sql_query!(&sql)
         .bind(user.user_id)
         .bind(days)
         .fetch_all(&mut *tx)
@@ -2071,7 +2071,7 @@ async fn insert_subtask(
     priority: i16,
     sort_order: i32,
 ) -> Result<Uuid, sqlx::Error> {
-    let row = sqlx::query(
+    let row = sql_query!(
         "INSERT INTO tasks (user_id, parent_task_id, title, description, status, priority, \
          sort_order, is_all_day, is_archived) \
          VALUES ($1, $2, $3, $4, 'todo'::task_status, $5, $6, false, false) RETURNING id",
@@ -2131,7 +2131,7 @@ async fn list_subtasks(
          WHERE parent_task_id = $1 AND {access} AND deleted_at IS NULL \
          ORDER BY (status = 'done') ASC, sort_order, created_at"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sql_query!(&sql)
         .bind(id)
         .bind(user.user_id)
         .fetch_all(&mut *tx)
@@ -2209,7 +2209,7 @@ async fn reorder_subtasks(
     if parent.user_id != user.user_id {
         return Err(ApiError::NotFound("Parent task not found".to_string()));
     }
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id FROM tasks WHERE parent_task_id = $1 AND user_id = $2 AND deleted_at IS NULL",
     )
     .bind(id)
@@ -2235,7 +2235,7 @@ async fn reorder_subtasks(
         ordered.push(json!({ "id": child_id.to_string(), "sort_order": rank }));
     }
     if !ordered_ids.is_empty() {
-        sqlx::query(
+        sql_query!(
             "UPDATE tasks AS t SET sort_order = v.rank \
              FROM unnest($1::uuid[], $2::int[]) AS v(id, rank) WHERE t.id = v.id",
         )
@@ -2284,7 +2284,7 @@ async fn description_to_subtasks(
         .map_err(db_error)?;
         created.push(json!({ "id": sid.to_string(), "title": trimmed, "status": "todo" }));
     }
-    sqlx::query("UPDATE tasks SET description = NULL, updated_at = now() WHERE id = $1")
+    sql_query!("UPDATE tasks SET description = NULL, updated_at = now() WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await
@@ -2313,7 +2313,7 @@ async fn subtasks_to_description(
     if parent.user_id != user.user_id {
         return Err(ApiError::NotFound("Task not found".to_string()));
     }
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id, title FROM tasks WHERE parent_task_id = $1 AND user_id = $2 \
          AND deleted_at IS NULL ORDER BY sort_order, created_at",
     )
@@ -2335,13 +2335,13 @@ async fn subtasks_to_description(
         lines.push(format!("- {title}"));
     }
     let description = lines.join("\n");
-    sqlx::query("DELETE FROM tasks WHERE id = ANY($1) AND user_id = $2")
+    sql_query!("DELETE FROM tasks WHERE id = ANY($1) AND user_id = $2")
         .bind(&child_ids)
         .bind(user.user_id)
         .execute(&mut *tx)
         .await
         .map_err(db_error)?;
-    sqlx::query("UPDATE tasks SET description = $2, updated_at = now() WHERE id = $1")
+    sql_query!("UPDATE tasks SET description = $2, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(&description)
         .execute(&mut *tx)
@@ -2686,7 +2686,7 @@ mod tests {
             None,
         )
         .await;
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -2717,7 +2717,7 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -2873,7 +2873,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_json(res).await["status"], "deleted");
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -2913,7 +2913,7 @@ mod tests {
 
         let template_uuid = Uuid::parse_str(&template_id).unwrap();
         let children: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM tasks WHERE recurrence_parent_id = $1")
+            sql_query_scalar_infer!("SELECT count(*) FROM tasks WHERE recurrence_parent_id = $1")
                 .bind(template_uuid)
                 .fetch_one(&state.pool)
                 .await
@@ -2925,7 +2925,7 @@ mod tests {
 
         // Occurrences are top-level tasks, not subtasks: none may carry a
         // parent_task_id (that column is reserved for real subtasks).
-        let nested: i64 = sqlx::query_scalar(
+        let nested: i64 = sql_query_scalar_infer!(
             "SELECT count(*) FROM tasks WHERE recurrence_parent_id = $1 AND parent_task_id IS NOT NULL",
         )
         .bind(template_uuid)
@@ -2968,7 +2968,7 @@ mod tests {
                 "occurrence must have no parent"
             );
         }
-        let window_children: i64 = sqlx::query_scalar(
+        let window_children: i64 = sql_query_scalar_infer!(
             "SELECT count(*) FROM tasks WHERE recurrence_parent_id = $1 \
              AND start_date >= $2 AND start_date <= $3",
         )
@@ -3008,7 +3008,7 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_json(res).await["status"], "stopped");
-        let future: i64 = sqlx::query_scalar(
+        let future: i64 = sql_query_scalar_infer!(
             "SELECT count(*) FROM tasks WHERE recurrence_parent_id = $1 \
              AND start_date > $2 AND deleted_at IS NULL",
         )
@@ -3019,7 +3019,7 @@ mod tests {
         .unwrap();
         assert_eq!(future, 0, "upcoming occurrences must be cleared after stop");
         let ended: Option<chrono::NaiveDate> =
-            sqlx::query_scalar("SELECT recurrence_end_date FROM tasks WHERE id = $1")
+            sql_query_scalar_infer!("SELECT recurrence_end_date FROM tasks WHERE id = $1")
                 .bind(template_uuid)
                 .fetch_one(&state.pool)
                 .await
@@ -3030,7 +3030,7 @@ mod tests {
             "recurrence_end_date must be set to today"
         );
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -3052,7 +3052,7 @@ mod tests {
 
         // A parent trashed 30 days ago and a subtask under it (not itself old)
         // must both be purged, while a recently-trashed task survives.
-        let old_parent: Uuid = sqlx::query_scalar(
+        let old_parent: Uuid = sql_query_scalar_infer!(
             "INSERT INTO tasks (user_id, title, status, priority, is_all_day, sort_order, is_archived, deleted_at) \
              VALUES ($1, 'old parent', 'backlog', 3, false, 0, false, now() - INTERVAL '30 days') RETURNING id",
         )
@@ -3060,7 +3060,7 @@ mod tests {
         .fetch_one(&mut *tx)
         .await
         .unwrap();
-        let old_child: Uuid = sqlx::query_scalar(
+        let old_child: Uuid = sql_query_scalar_infer!(
             "INSERT INTO tasks (user_id, title, parent_task_id, status, priority, is_all_day, sort_order, is_archived, deleted_at) \
              VALUES ($1, 'old child', $2, 'backlog', 3, false, 0, false, now() - INTERVAL '30 days') RETURNING id",
         )
@@ -3069,7 +3069,7 @@ mod tests {
         .fetch_one(&mut *tx)
         .await
         .unwrap();
-        let recent: Uuid = sqlx::query_scalar(
+        let recent: Uuid = sql_query_scalar_infer!(
             "INSERT INTO tasks (user_id, title, status, priority, is_all_day, sort_order, is_archived, deleted_at) \
              VALUES ($1, 'recent trash', 'backlog', 3, false, 0, false, now() - INTERVAL '1 day') RETURNING id",
         )
@@ -3084,7 +3084,7 @@ mod tests {
         assert_eq!(purged, 2, "old parent + descendant must be purged");
         tx.commit().await.unwrap();
 
-        let remaining: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM tasks WHERE user_id = $1")
+        let remaining: Vec<Uuid> = sql_query_scalar_infer!("SELECT id FROM tasks WHERE user_id = $1")
             .bind(user.id)
             .fetch_all(&state.pool)
             .await
@@ -3092,12 +3092,12 @@ mod tests {
         assert_eq!(remaining, vec![recent], "recent trash must survive");
 
         let _ = old_child;
-        sqlx::query("DELETE FROM tasks WHERE user_id = $1")
+        sql_query!("DELETE FROM tasks WHERE user_id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
             .unwrap();
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -3172,12 +3172,12 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_json(res).await["priority"], 3);
 
-        sqlx::query("DELETE FROM tasks WHERE user_id = $1")
+        sql_query!("DELETE FROM tasks WHERE user_id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
             .unwrap();
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
@@ -3284,12 +3284,12 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_json(res).await["reminder_at"], Value::Null);
 
-        sqlx::query("DELETE FROM tasks WHERE user_id = $1")
+        sql_query!("DELETE FROM tasks WHERE user_id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await
             .unwrap();
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

@@ -81,7 +81,7 @@ pub(crate) async fn client_for_user(
 
 /// Read the stored source hash for a task, if an embedding row exists.
 async fn existing_hash(conn: &mut PgConnection, task_id: Uuid) -> Option<Option<String>> {
-    sqlx::query("SELECT source_hash FROM task_embeddings WHERE task_id = $1")
+    sql_query!("SELECT source_hash FROM task_embeddings WHERE task_id = $1")
         .bind(task_id)
         .fetch_optional(conn)
         .await
@@ -174,7 +174,7 @@ pub async fn store_embedding(
     source_hash: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     let literal = vector_literal(embedding);
-    sqlx::query(
+    sql_query!(
         "INSERT INTO task_embeddings (task_id, embedding, source_hash, updated_at) \
          VALUES ($1, $2::vector, $3, now()) \
          ON CONFLICT (task_id) DO UPDATE \
@@ -196,7 +196,7 @@ pub async fn search_similar(
     limit: i64,
 ) -> Result<Vec<(crate::task::Task, f64)>, sqlx::Error> {
     let literal = vector_literal(embedding);
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT e.task_id AS task_id, (1 - (e.embedding <=> $1::vector)) AS score \
          FROM task_embeddings e JOIN tasks t ON t.id = e.task_id \
          WHERE t.user_id = $2 AND t.deleted_at IS NULL \
@@ -256,7 +256,7 @@ mod tests {
             .expect("create user");
         let mut conn = pool.acquire().await.expect("acquire");
 
-        let task_id: Uuid = sqlx::query_scalar(
+        let task_id: Uuid = sql_query_scalar_infer!(
             "INSERT INTO tasks (user_id, title, status, priority, is_all_day, is_archived, sort_order) \
              VALUES ($1, 'Embedded task', 'todo'::task_status, 2, false, false, 0) RETURNING id",
         )
@@ -274,7 +274,7 @@ mod tests {
             .expect("search");
         assert!(hits.iter().any(|(task, _)| task.id == task_id));
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&mut *conn)
             .await

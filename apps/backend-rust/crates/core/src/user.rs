@@ -37,7 +37,7 @@ fn row_to_user(row: &PgRow) -> User {
 /// Look up a user by email (the caller lowercases and strips it first).
 pub async fn get_by_email(pool: &PgPool, email: &str) -> Result<Option<User>, sqlx::Error> {
     let sql = format!("SELECT {COLUMNS} FROM users WHERE email = $1");
-    Ok(sqlx::query(&sql)
+    Ok(sql_query!(&sql)
         .bind(email)
         .fetch_optional(pool)
         .await?
@@ -55,7 +55,7 @@ pub async fn create_email_user(
         "INSERT INTO users (email, password_hash, display_name) VALUES ($1, $2, $3) \
          RETURNING {COLUMNS}"
     );
-    let row = sqlx::query(&sql)
+    let row = sql_query!(&sql)
         .bind(email)
         .bind(password_hash)
         .bind(display_name)
@@ -83,7 +83,7 @@ pub async fn get_or_create_oauth_user(
             "UPDATE users SET provider = COALESCE(provider, $2), email_verified = true \
              WHERE id = $1 RETURNING {COLUMNS}"
         );
-        let row = sqlx::query(&sql)
+        let row = sql_query!(&sql)
             .bind(existing.id)
             .bind(provider)
             .fetch_one(pool)
@@ -95,7 +95,7 @@ pub async fn get_or_create_oauth_user(
         "INSERT INTO users (email, password_hash, display_name, provider, email_verified) \
          VALUES ($1, NULL, $2, $3, true) RETURNING {COLUMNS}"
     );
-    let row = sqlx::query(&sql)
+    let row = sql_query!(&sql)
         .bind(email)
         .bind(display_name)
         .bind(provider)
@@ -107,7 +107,7 @@ pub async fn get_or_create_oauth_user(
 /// Look up a user by id.
 pub async fn get_by_id(pool: &PgPool, id: Uuid) -> Result<Option<User>, sqlx::Error> {
     let sql = format!("SELECT {COLUMNS} FROM users WHERE id = $1");
-    Ok(sqlx::query(&sql)
+    Ok(sql_query!(&sql)
         .bind(id)
         .fetch_optional(pool)
         .await?
@@ -125,7 +125,7 @@ pub async fn update_password(
         "UPDATE users SET password_hash = $2, token_version = token_version + 1 \
          WHERE id = $1 RETURNING {COLUMNS}"
     );
-    Ok(sqlx::query(&sql)
+    Ok(sql_query!(&sql)
         .bind(id)
         .bind(password_hash)
         .fetch_optional(pool)
@@ -162,7 +162,7 @@ mod tests {
         assert_eq!(found.id, created.id);
         assert_eq!(found.display_name.as_deref(), Some("Rust Test"));
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(created.id)
             .execute(&pool)
             .await

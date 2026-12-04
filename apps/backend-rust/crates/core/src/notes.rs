@@ -120,7 +120,7 @@ fn note_json(row: &NoteRow) -> Value {
 }
 
 async fn fetch_note(conn: &mut sqlx::PgConnection, note_id: &str, user_id: uuid::Uuid) -> Result<Option<NoteRow>, sqlx::Error> {
-    let row = sqlx::query(
+    let row = sql_query!(
         "SELECT id, title, content, color, x, y, width, height, minimized, open, sort, updated_at
          FROM notes WHERE id = $1 AND user_id = $2",
     )
@@ -158,7 +158,7 @@ async fn list_notes(
         .await
         .map_err(db_error)?;
 
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id, title, content, color, x, y, width, height, minimized, open, sort, updated_at
          FROM notes WHERE user_id = $1 ORDER BY sort ASC, updated_at DESC",
     )
@@ -215,7 +215,7 @@ async fn create_note(
         return Err(ApiError::Conflict("Note already exists".to_string()));
     }
 
-    if let Err(err) = sqlx::query(
+    if let Err(err) = sql_query!(
         "INSERT INTO notes (id, user_id, title, content, color, x, y, width, height, minimized, open, sort)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
     )
@@ -277,7 +277,7 @@ async fn update_note(
 
     // One statement for the whole patch: COALESCE keeps every field that was
     // not sent. Nine separate UPDATEs meant nine round trips per save.
-    sqlx::query(
+    sql_query!(
         "UPDATE notes SET \
            title = COALESCE($1, title), \
            content = COALESCE($2, content), \
@@ -329,7 +329,7 @@ async fn delete_note(
         .await
         .map_err(db_error)?;
 
-    let result = sqlx::query("DELETE FROM notes WHERE id = $1 AND user_id = $2")
+    let result = sql_query!("DELETE FROM notes WHERE id = $1 AND user_id = $2")
         .bind(&note_id)
         .bind(user.user_id)
         .execute(&mut *tx)
@@ -455,7 +455,7 @@ mod tests {
         let res = call(&app, "DELETE", &format!("/api/notes/{note_id}"), &token, None).await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-        sqlx::query("DELETE FROM users WHERE id = $1")
+        sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&state.pool)
             .await

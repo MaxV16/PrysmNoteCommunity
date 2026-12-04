@@ -191,7 +191,7 @@ async fn fetch_item(
     user_id: Uuid,
     id: Uuid,
 ) -> Result<Option<ItemRow>, sqlx::Error> {
-    sqlx::query_as::<_, ItemRow>(&format!(
+    sql_query_as!(ItemRow, &format!(
         "SELECT {ITEM_COLUMNS} FROM financial_items WHERE id = $1 AND user_id = $2"
     ))
     .bind(id)
@@ -236,7 +236,7 @@ async fn list_items(
     db::set_rls_user(&mut conn, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let rows = sqlx::query_as::<_, ItemRow>(&format!(
+    let rows = sql_query_as!(ItemRow, &format!(
         "SELECT {ITEM_COLUMNS} FROM financial_items WHERE user_id = $1 ORDER BY created_at ASC"
     ))
     .bind(user.user_id)
@@ -282,7 +282,7 @@ async fn create_item(
     db::set_rls_user(&mut conn, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let row = sqlx::query_as::<_, ItemRow>(&format!(
+    let row = sql_query_as!(ItemRow, &format!(
         "INSERT INTO financial_items (user_id, name, direction, amount, kind, start_date, \
          end_date, frequency, next_date, payee, category, principal, remaining_balance, \
          interest_rate, paid_off_at, repeat_count, frequency_unit, frequency_interval, \
@@ -418,7 +418,7 @@ async fn update_item(
             binds.len() + 1,
             binds.len() + 2
         );
-        let mut query = sqlx::query(&sql);
+        let mut query = sql_query!(&sql);
         for bind in &binds {
             query = query.bind(bind);
         }
@@ -435,7 +435,7 @@ async fn update_item(
         .map_err(db_error)?
     {
         if row.principal.is_some() && row.remaining_balance.is_none() {
-            sqlx::query(
+            sql_query!(
                 "UPDATE financial_items SET remaining_balance = principal WHERE id = $1 AND user_id = $2",
             )
             .bind(id)
@@ -465,7 +465,7 @@ async fn delete_item(
     db::set_rls_user(&mut conn, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let result = sqlx::query("DELETE FROM financial_items WHERE id = $1 AND user_id = $2")
+    let result = sql_query!("DELETE FROM financial_items WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(user.user_id)
         .execute(&mut *conn)
@@ -486,7 +486,7 @@ async fn list_debts(
     db::set_rls_user(&mut conn, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let rows = sqlx::query_as::<_, ItemRow>(&format!(
+    let rows = sql_query_as!(ItemRow, &format!(
         "SELECT {ITEM_COLUMNS} FROM financial_items WHERE user_id = $1 AND principal IS NOT NULL \
          AND paid_off_at IS NULL ORDER BY created_at ASC"
     ))
@@ -558,7 +558,7 @@ async fn list_transactions(
     let rows = match item_filter {
         Some(raw) => {
             let id = require_uuid(&raw)?;
-            sqlx::query_as::<_, TxnRow>(&format!(
+            sql_query_as!(TxnRow, &format!(
                 "SELECT {TXN_COLUMNS} FROM financial_transactions WHERE user_id = $1 AND item_id = $2 \
                  ORDER BY date DESC LIMIT 500"
             ))
@@ -568,7 +568,7 @@ async fn list_transactions(
             .await
             .map_err(db_error)?
         }
-        None => sqlx::query_as::<_, TxnRow>(&format!(
+        None => sql_query_as!(TxnRow, &format!(
             "SELECT {TXN_COLUMNS} FROM financial_transactions WHERE user_id = $1 \
              ORDER BY date DESC LIMIT 500"
         ))
@@ -595,7 +595,7 @@ async fn create_transaction(
     db::set_rls_user(&mut conn, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let row = sqlx::query_as::<_, TxnRow>(&format!(
+    let row = sql_query_as!(TxnRow, &format!(
         "INSERT INTO financial_transactions (user_id, date, amount, counterparty, description, \
          category, source) VALUES ($1,$2,$3,$4,$5,$6,'manual') RETURNING {TXN_COLUMNS}"
     ))
@@ -636,7 +636,7 @@ async fn resolve_item(
         });
     }
 
-    let exact = sqlx::query_as::<_, ItemRow>(&format!(
+    let exact = sql_query_as!(ItemRow, &format!(
         "SELECT {ITEM_COLUMNS} FROM financial_items WHERE user_id = $1 AND lower(name) = lower($2)"
     ))
     .bind(user_id)
@@ -650,7 +650,7 @@ async fn resolve_item(
         return Ok(ambiguous(&exact));
     }
 
-    let like = sqlx::query_as::<_, ItemRow>(&format!(
+    let like = sql_query_as!(ItemRow, &format!(
         "SELECT {ITEM_COLUMNS} FROM financial_items WHERE user_id = $1 AND lower(name) LIKE $2 \
          ORDER BY created_at ASC LIMIT 10"
     ))
@@ -691,7 +691,7 @@ async fn record_payment(
     if amount <= Decimal::ZERO {
         return Ok(json!({"error": "Amount must be positive", "code": "invalid_amount"}));
     }
-    let txn_id: Uuid = sqlx::query_scalar(
+    let txn_id: Uuid = sql_query_scalar_infer!(
         "INSERT INTO financial_transactions (user_id, date, amount, counterparty, description, \
          category, source, item_id) VALUES ($1,$2,$3,$4,$5,$6,'manual',$7) RETURNING id",
     )
@@ -713,7 +713,7 @@ async fn record_payment(
             new_balance = Decimal::from_str_exact("0.00").unwrap_or(Decimal::ZERO);
             paid_off = true;
         }
-        sqlx::query(
+        sql_query!(
             "UPDATE financial_items SET remaining_balance = $1, paid_off_at = $2, end_date = $3 \
              WHERE id = $4 AND user_id = $5",
         )
@@ -740,7 +740,7 @@ async fn record_payment(
     let mut next_date_json = Value::Null;
     if !paid_off {
         if let Some(next) = next_occurrence(&item, payment_date) {
-            sqlx::query("UPDATE financial_items SET next_date = $1 WHERE id = $2 AND user_id = $3")
+            sql_query!("UPDATE financial_items SET next_date = $1 WHERE id = $2 AND user_id = $3")
                 .bind(next)
                 .bind(item.id)
                 .bind(user_id)
@@ -775,7 +775,7 @@ async fn pay_off_item(
         .or(item.principal)
         .unwrap_or(item.amount);
     if remaining > Decimal::ZERO {
-        sqlx::query(
+        sql_query!(
             "INSERT INTO financial_transactions (user_id, date, amount, counterparty, description, \
              category, source, item_id) VALUES ($1,$2,$3,$4,$5,$6,'manual',$7)",
         )
@@ -789,7 +789,7 @@ async fn pay_off_item(
         .execute(&mut *conn)
         .await?;
     }
-    sqlx::query(
+    sql_query!(
         "UPDATE financial_items SET remaining_balance = $1, paid_off_at = $2, end_date = $3 \
          WHERE id = $4 AND user_id = $5",
     )
@@ -818,7 +818,7 @@ async fn reverse_transaction(
             "code": "invalid_transaction_id",
         }));
     };
-    let Some(txn) = sqlx::query_as::<_, TxnRow>(&format!(
+    let Some(txn) = sql_query_as!(TxnRow, &format!(
         "SELECT {TXN_COLUMNS} FROM financial_transactions WHERE id = $1 AND user_id = $2"
     ))
     .bind(txn_id)
@@ -838,7 +838,7 @@ async fn reverse_transaction(
                     restored = Some(principal);
                 }
             }
-            sqlx::query(
+            sql_query!(
                 "UPDATE financial_items SET remaining_balance = $1, paid_off_at = NULL, \
                  end_date = CASE WHEN end_date = $2 THEN NULL ELSE end_date END \
                  WHERE id = $3 AND user_id = $4",
@@ -855,7 +855,7 @@ async fn reverse_transaction(
         }
     }
 
-    sqlx::query("DELETE FROM financial_transactions WHERE id = $1 AND user_id = $2")
+    sql_query!("DELETE FROM financial_transactions WHERE id = $1 AND user_id = $2")
         .bind(txn_id)
         .bind(user_id)
         .execute(&mut *conn)
@@ -961,7 +961,7 @@ async fn list_receivables(
     db::set_rls_user(&mut conn, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let rows = sqlx::query_as::<_, ItemRow>(&format!(
+    let rows = sql_query_as!(ItemRow, &format!(
         "SELECT {ITEM_COLUMNS} FROM financial_items WHERE user_id = $1 AND receivable = true \
          AND settled_at IS NULL ORDER BY due_date ASC NULLS LAST, created_at ASC"
     ))
@@ -984,7 +984,7 @@ async fn list_upcoming_income(
     db::set_rls_user(&mut conn, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let rows = sqlx::query_as::<_, ItemRow>(&format!(
+    let rows = sql_query_as!(ItemRow, &format!(
         "SELECT {ITEM_COLUMNS} FROM financial_items WHERE user_id = $1 AND direction = 'income' \
          AND paid_off_at IS NULL AND settled_at IS NULL ORDER BY created_at ASC"
     ))
@@ -1036,7 +1036,7 @@ async fn settle_receivable(
         .or(item.principal)
         .unwrap_or(item.amount);
     if outstanding > Decimal::ZERO {
-        sqlx::query(
+        sql_query!(
             "INSERT INTO financial_transactions (user_id, date, amount, counterparty, description, \
              category, source, item_id) VALUES ($1,$2,$3,$4,$5,$6,'manual',$7)",
         )
@@ -1050,7 +1050,7 @@ async fn settle_receivable(
         .execute(&mut *conn)
         .await?;
     }
-    sqlx::query(
+    sql_query!(
         "UPDATE financial_items SET remaining_balance = $1, settled_at = $2, paid_off_at = $3 \
          WHERE id = $4 AND user_id = $5",
     )
@@ -1182,7 +1182,7 @@ pub async fn svc_link_finance_task(
             db::set_rls_user(&mut conn, user_id, "")
                 .await
                 .map_err(db_error)?;
-            let owned: Option<Uuid> = sqlx::query_scalar(
+            let owned: Option<Uuid> = sql_query_scalar_infer!(
                 "SELECT id FROM tasks WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL",
             )
             .bind(tid)
@@ -1207,7 +1207,7 @@ pub async fn svc_link_finance_task(
     db::set_rls_user(&mut tx, user_id, "")
         .await
         .map_err(db_error)?;
-    let row = sqlx::query_as::<_, ItemRow>(&format!(
+    let row = sql_query_as!(ItemRow, &format!(
         "UPDATE financial_items SET linked_task_id = $1 WHERE id = $2 AND user_id = $3 \
          RETURNING {ITEM_COLUMNS}"
     ))
@@ -1494,7 +1494,7 @@ mod tests {
         .await;
         assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
 
-        let _ = sqlx::query("DELETE FROM users WHERE id = $1")
+        let _ = sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user_id)
             .execute(&state.pool)
             .await;
@@ -1575,7 +1575,7 @@ mod tests {
         let debts = body_json(call(&app, "GET", "/api/finance/debts", &token, None).await).await;
         assert_eq!(debts.as_array().unwrap().len(), 0);
 
-        let _ = sqlx::query("DELETE FROM users WHERE id = $1")
+        let _ = sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user_id)
             .execute(&state.pool)
             .await;
@@ -1613,7 +1613,7 @@ mod tests {
         .await;
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
-        let _ = sqlx::query("DELETE FROM users WHERE id = $1")
+        let _ = sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user_id)
             .execute(&state.pool)
             .await;

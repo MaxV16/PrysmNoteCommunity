@@ -351,7 +351,7 @@ async fn fetch_note(
     user_id: Uuid,
     note_id: Uuid,
 ) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
-    sqlx::query(&format!(
+    sql_query!(&format!(
         "SELECT {NOTE_COLUMNS} FROM vault_notes WHERE user_id = $1 AND id = $2"
     ))
     .bind(user_id)
@@ -381,7 +381,7 @@ pub async fn resolve_note(
     db::set_rls_user(&mut *tx, user_id, "")
         .await
         .map_err(db_error)?;
-    let found: Option<Uuid> = sqlx::query_scalar(
+    let found: Option<Uuid> = sql_query_scalar_infer!(
         "SELECT id FROM vault_notes WHERE user_id = $1 \
          AND (lower(title) = lower($2) OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower($2))) \
          ORDER BY (lower(title) = lower($2)) DESC, updated_at DESC LIMIT 1",
@@ -405,7 +405,7 @@ async fn reindex_links(
     note_id: Uuid,
     body: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM vault_links WHERE user_id = $1 AND source_note_id = $2")
+    sql_query!("DELETE FROM vault_links WHERE user_id = $1 AND source_note_id = $2")
         .bind(user_id)
         .bind(note_id)
         .execute(&mut *tx)
@@ -417,7 +417,7 @@ async fn reindex_links(
     // Resolve every target in one statement (title matches win over alias
     // matches, newest note breaks ties) and insert the links in one more, so a
     // note with 250 wikilinks costs two queries instead of 500.
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT requested, id FROM unnest($2::text[]) AS wanted(requested) \
          JOIN LATERAL ( \
              SELECT id FROM vault_notes \
@@ -440,7 +440,7 @@ async fn reindex_links(
         .iter()
         .map(|target| resolved.get(target).copied())
         .collect();
-    sqlx::query(
+    sql_query!(
         "INSERT INTO vault_links (user_id, source_note_id, target_title, target_note_id) \
          SELECT $1, $2, link.target, link.target_id \
          FROM unnest($3::text[], $4::uuid[]) AS link(target, target_id)",
@@ -461,7 +461,7 @@ async fn snapshot_revision(
     user_id: Uuid,
     note_id: Uuid,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    sql_query!(
         "INSERT INTO vault_revisions (user_id, note_id, title, body, tags, aliases) \
          SELECT user_id, id, title, body, tags, aliases FROM vault_notes \
          WHERE user_id = $1 AND id = $2",
@@ -470,7 +470,7 @@ async fn snapshot_revision(
     .bind(note_id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(
+    sql_query!(
         "DELETE FROM vault_revisions WHERE user_id = $1 AND note_id = $2 AND id NOT IN (\
              SELECT id FROM vault_revisions WHERE user_id = $1 AND note_id = $2 \
              ORDER BY created_at DESC LIMIT $3\
@@ -599,13 +599,13 @@ async fn embed_note(
     }
     let mut tx = pool.begin().await?;
     db::set_rls_user(&mut *tx, user_id, "").await?;
-    sqlx::query("DELETE FROM vault_chunks WHERE user_id = $1 AND note_id = $2")
+    sql_query!("DELETE FROM vault_chunks WHERE user_id = $1 AND note_id = $2")
         .bind(user_id)
         .bind(note_id)
         .execute(&mut *tx)
         .await?;
     for (index, content, values) in stored {
-        sqlx::query(
+        sql_query!(
             "INSERT INTO vault_chunks (user_id, note_id, chunk_index, content, embedding) \
              VALUES ($1, $2, $3, $4, $5::vector)",
         )
@@ -638,7 +638,7 @@ pub async fn svc_list(
         .map_err(db_error)?;
     let tag = tag.filter(|value| !value.is_empty());
     let folder = folder.filter(|value| !value.is_empty());
-    let rows = sqlx::query(&format!(
+    let rows = sql_query!(&format!(
         "SELECT {NOTE_COLUMNS} FROM vault_notes WHERE user_id = $1 \
          AND ($2::text IS NULL OR $2 = ANY(tags)) \
          AND ($3::text IS NULL OR folder = $3) \
@@ -654,7 +654,7 @@ pub async fn svc_list(
     .map_err(db_error)?;
     // The total must honour the same tag/folder filters as the page; a plain
     // count(*) made pagination lie whenever a filter was active.
-    let total: i64 = sqlx::query_scalar(
+    let total: i64 = sql_query_scalar_infer!(
         "SELECT count(*) FROM vault_notes WHERE user_id = $1 \
          AND ($2::text IS NULL OR $2 = ANY(tags)) \
          AND ($3::text IS NULL OR folder = $3)",
@@ -681,7 +681,7 @@ pub async fn svc_get(state: &AppState, user_id: Uuid, note_id: Uuid) -> Result<V
     let mut payload = note_json(&row);
     payload["body"] = json!(row.try_get::<String, _>("body").unwrap_or_default());
 
-    let backlinks = sqlx::query(
+    let backlinks = sql_query!(
         "SELECT DISTINCT n.id, n.title FROM vault_links l \
          JOIN vault_notes n ON n.id = l.source_note_id \
          WHERE l.user_id = $1 AND l.target_note_id = $2 ORDER BY n.title",
@@ -703,7 +703,7 @@ pub async fn svc_get(state: &AppState, user_id: Uuid, note_id: Uuid) -> Result<V
             .collect(),
     );
 
-    let outgoing = sqlx::query(
+    let outgoing = sql_query!(
         "SELECT target_title, target_note_id FROM vault_links \
          WHERE user_id = $1 AND source_note_id = $2 ORDER BY target_title",
     )
@@ -724,7 +724,7 @@ pub async fn svc_get(state: &AppState, user_id: Uuid, note_id: Uuid) -> Result<V
             .collect(),
     );
 
-    let revisions: i64 = sqlx::query_scalar(
+    let revisions: i64 = sql_query_scalar_infer!(
         "SELECT count(*) FROM vault_revisions WHERE user_id = $1 AND note_id = $2",
     )
     .bind(user_id)
@@ -754,7 +754,7 @@ pub async fn insert_note(
     let body = clean_body(body)?;
     let tags = clean_list(&tags, MAX_TAGS, "tags")?;
     let aliases = clean_list(&aliases, MAX_ALIASES, "aliases")?;
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM vault_notes WHERE user_id = $1")
+    let count: i64 = sql_query_scalar_infer!("SELECT count(*) FROM vault_notes WHERE user_id = $1")
         .bind(user_id)
         .fetch_one(&mut *conn)
         .await
@@ -764,7 +764,7 @@ pub async fn insert_note(
             "Vault is full ({MAX_NOTES} notes). Delete a note or export the vault first."
         )));
     }
-    let note_id: Uuid = sqlx::query_scalar(
+    let note_id: Uuid = sql_query_scalar_infer!(
         "INSERT INTO vault_notes (user_id, title, body, tags, aliases, folder, pinned) \
          VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
     )
@@ -861,7 +861,7 @@ pub async fn svc_update(
     let next_folder = folder.unwrap_or_else(|| row.try_get("folder").unwrap_or_default());
     let next_pinned = pinned.unwrap_or_else(|| row.try_get("pinned").unwrap_or(false));
 
-    sqlx::query(
+    sql_query!(
         "UPDATE vault_notes SET title = $3, body = $4, tags = $5, aliases = $6, \
          folder = $7, pinned = $8, updated_at = now() WHERE user_id = $1 AND id = $2",
     )
@@ -928,7 +928,7 @@ pub async fn svc_append(
         )));
     }
     let title: String = row.try_get("title").unwrap_or_default();
-    sqlx::query("UPDATE vault_notes SET body = $3, updated_at = now() WHERE user_id = $1 AND id = $2")
+    sql_query!("UPDATE vault_notes SET body = $3, updated_at = now() WHERE user_id = $1 AND id = $2")
         .bind(user_id)
         .bind(note_id)
         .bind(&next)
@@ -967,20 +967,20 @@ pub async fn svc_delete(state: &AppState, user_id: Uuid, note_id: Uuid) -> Resul
         } else {
             sql
         };
-        sqlx::query(&sql)
+        sql_query!(&sql)
             .bind(user_id)
             .bind(note_id)
             .execute(&mut *tx)
             .await
             .map_err(db_error)?;
     }
-    sqlx::query("UPDATE vault_links SET target_note_id = NULL WHERE user_id = $1 AND target_note_id = $2")
+    sql_query!("UPDATE vault_links SET target_note_id = NULL WHERE user_id = $1 AND target_note_id = $2")
         .bind(user_id)
         .bind(note_id)
         .execute(&mut *tx)
         .await
         .map_err(db_error)?;
-    sqlx::query("DELETE FROM vault_notes WHERE user_id = $1 AND id = $2")
+    sql_query!("DELETE FROM vault_notes WHERE user_id = $1 AND id = $2")
         .bind(user_id)
         .bind(note_id)
         .execute(&mut *tx)
@@ -1014,7 +1014,7 @@ pub async fn svc_search(
     db::set_rls_user(&mut *tx, user_id, "")
         .await
         .map_err(db_error)?;
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id, title, body, tags, folder, pinned, created_at, updated_at, \
                 ts_headline('english', body, websearch_to_tsquery('english', $2), \
                     'MaxFragments=1,MaxWords=30,MinWords=8') AS hit, \
@@ -1034,7 +1034,7 @@ pub async fn svc_search(
             // Portable fallback: a malformed query (or a database without the
             // English text-search config) still gets substring results.
             let pattern = format!("%{query}%");
-            sqlx::query(&format!(
+            sql_query!(&format!(
                 "SELECT {NOTE_COLUMNS} FROM vault_notes WHERE user_id = $1 \
                  AND (title ILIKE $2 OR body ILIKE $2) \
                  ORDER BY updated_at DESC LIMIT $3"
@@ -1092,7 +1092,7 @@ async fn semantic_search(
     db::set_rls_user(&mut *tx, user_id, "")
         .await
         .map_err(db_error)?;
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT n.id, n.title, n.body, n.tags, n.aliases, n.folder, n.pinned, \
                 n.created_at, n.updated_at, c.content, (1 - (c.embedding <=> $2::vector)) AS score \
          FROM vault_chunks c JOIN vault_notes n ON n.id = c.note_id \
@@ -1144,7 +1144,7 @@ pub async fn svc_backlinks(
     db::set_rls_user(&mut *tx, user_id, "")
         .await
         .map_err(db_error)?;
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT DISTINCT n.id, n.title, n.updated_at FROM vault_links l \
          JOIN vault_notes n ON n.id = l.source_note_id \
          WHERE l.user_id = $1 AND l.target_note_id = $2 ORDER BY n.updated_at DESC LIMIT 200",
@@ -1372,7 +1372,7 @@ async fn list_revisions(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id, title, body, tags, created_at FROM vault_revisions \
          WHERE user_id = $1 AND note_id = $2 ORDER BY created_at DESC LIMIT $3",
     )
@@ -1411,7 +1411,7 @@ async fn restore_revision(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let revision = sqlx::query(
+    let revision = sql_query!(
         "SELECT title, body, tags, aliases FROM vault_revisions \
          WHERE user_id = $1 AND note_id = $2 AND id = $3",
     )
@@ -1431,7 +1431,7 @@ async fn restore_revision(
     let body: String = revision.try_get("body").unwrap_or_default();
     let tags: Vec<String> = revision.try_get("tags").unwrap_or_default();
     let aliases: Vec<String> = revision.try_get("aliases").unwrap_or_default();
-    sqlx::query(
+    sql_query!(
         "UPDATE vault_notes SET title = $3, body = $4, tags = $5, aliases = $6, \
          updated_at = now() WHERE user_id = $1 AND id = $2",
     )
@@ -1469,7 +1469,7 @@ async fn graph(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let notes = sqlx::query(
+    let notes = sql_query!(
         "SELECT id, title, pinned, updated_at FROM vault_notes WHERE user_id = $1 \
          ORDER BY updated_at DESC LIMIT 2000",
     )
@@ -1477,7 +1477,7 @@ async fn graph(
     .fetch_all(&mut *tx)
     .await
     .map_err(db_error)?;
-    let links = sqlx::query(
+    let links = sql_query!(
         "SELECT source_note_id, target_note_id, target_title FROM vault_links \
          WHERE user_id = $1 LIMIT 5000",
     )
@@ -1519,7 +1519,7 @@ async fn list_tags(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT tag, count(*) AS count FROM vault_notes, unnest(tags) tag \
          WHERE user_id = $1 GROUP BY tag ORDER BY count DESC, tag LIMIT 500",
     )
@@ -1547,17 +1547,17 @@ async fn stats(State(state): State<AppState>, headers: HeaderMap) -> Result<Json
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let notes: i64 = sqlx::query_scalar("SELECT count(*) FROM vault_notes WHERE user_id = $1")
+    let notes: i64 = sql_query_scalar_infer!("SELECT count(*) FROM vault_notes WHERE user_id = $1")
         .bind(user.user_id)
         .fetch_one(&mut *tx)
         .await
         .map_err(db_error)?;
-    let links: i64 = sqlx::query_scalar("SELECT count(*) FROM vault_links WHERE user_id = $1")
+    let links: i64 = sql_query_scalar_infer!("SELECT count(*) FROM vault_links WHERE user_id = $1")
         .bind(user.user_id)
         .fetch_one(&mut *tx)
         .await
         .map_err(db_error)?;
-    let tags: i64 = sqlx::query_scalar(
+    let tags: i64 = sql_query_scalar_infer!(
         "SELECT count(DISTINCT tag) FROM vault_notes, unnest(tags) tag WHERE user_id = $1",
     )
     .bind(user.user_id)
@@ -1565,18 +1565,18 @@ async fn stats(State(state): State<AppState>, headers: HeaderMap) -> Result<Json
     .await
     .map_err(db_error)?;
     let templates: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM vault_templates WHERE user_id = $1")
+        sql_query_scalar_infer!("SELECT count(*) FROM vault_templates WHERE user_id = $1")
             .bind(user.user_id)
             .fetch_one(&mut *tx)
             .await
             .map_err(db_error)?;
-    let chunks: i64 = sqlx::query_scalar("SELECT count(*) FROM vault_chunks WHERE user_id = $1")
+    let chunks: i64 = sql_query_scalar_infer!("SELECT count(*) FROM vault_chunks WHERE user_id = $1")
         .bind(user.user_id)
         .fetch_one(&mut *tx)
         .await
         .map_err(db_error)?;
     let last_updated: Option<chrono::DateTime<chrono::Utc>> =
-        sqlx::query_scalar("SELECT max(updated_at) FROM vault_notes WHERE user_id = $1")
+        sql_query_scalar_infer!("SELECT max(updated_at) FROM vault_notes WHERE user_id = $1")
             .bind(user.user_id)
             .fetch_one(&mut *tx)
             .await
@@ -1609,7 +1609,7 @@ async fn list_templates(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let rows = sqlx::query(
+    let rows = sql_query!(
         "SELECT id, name, body, updated_at FROM vault_templates WHERE user_id = $1 \
          ORDER BY name LIMIT $2",
     )
@@ -1646,7 +1646,7 @@ async fn create_template(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM vault_templates WHERE user_id = $1")
+    let count: i64 = sql_query_scalar_infer!("SELECT count(*) FROM vault_templates WHERE user_id = $1")
         .bind(user.user_id)
         .fetch_one(&mut *tx)
         .await
@@ -1656,7 +1656,7 @@ async fn create_template(
             "At most {MAX_TEMPLATES} templates are allowed"
         )));
     }
-    let id: Uuid = sqlx::query_scalar(
+    let id: Uuid = sql_query_scalar_infer!(
         "INSERT INTO vault_templates (user_id, name, body) VALUES ($1, $2, $3) RETURNING id",
     )
     .bind(user.user_id)
@@ -1681,7 +1681,7 @@ async fn delete_template(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let affected = sqlx::query("DELETE FROM vault_templates WHERE user_id = $1 AND id = $2")
+    let affected = sql_query!("DELETE FROM vault_templates WHERE user_id = $1 AND id = $2")
         .bind(user.user_id)
         .bind(id)
         .execute(&mut *tx)
@@ -1705,7 +1705,7 @@ async fn export_bundle(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let rows = sqlx::query(&format!(
+    let rows = sql_query!(&format!(
         "SELECT {NOTE_COLUMNS} FROM vault_notes WHERE user_id = $1 ORDER BY title LIMIT $2"
     ))
     .bind(user.user_id)
@@ -1755,7 +1755,7 @@ async fn import_bundle(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let existing: Vec<String> = sqlx::query_scalar(
+    let existing: Vec<String> = sql_query_scalar_infer!(
         "SELECT lower(title) FROM vault_notes WHERE user_id = $1",
     )
     .bind(user.user_id)
@@ -1781,7 +1781,7 @@ async fn import_bundle(
         // A failed statement poisons the surrounding transaction, so wrap each
         // note in a savepoint: one bad note is skipped without discarding the
         // notes imported before it.
-        sqlx::query("SAVEPOINT import_note")
+        sql_query!("SAVEPOINT import_note")
             .execute(&mut *tx)
             .await
             .map_err(db_error)?;
@@ -1798,7 +1798,7 @@ async fn import_bundle(
         .await
         {
             Ok(note_id) => {
-                sqlx::query("RELEASE SAVEPOINT import_note")
+                sql_query!("RELEASE SAVEPOINT import_note")
                     .execute(&mut *tx)
                     .await
                     .map_err(db_error)?;
@@ -1810,11 +1810,11 @@ async fn import_bundle(
                 ));
             }
             Err(ApiError::Conflict(_)) => {
-                sqlx::query("ROLLBACK TO SAVEPOINT import_note")
+                sql_query!("ROLLBACK TO SAVEPOINT import_note")
                     .execute(&mut *tx)
                     .await
                     .map_err(db_error)?;
-                sqlx::query("RELEASE SAVEPOINT import_note")
+                sql_query!("RELEASE SAVEPOINT import_note")
                     .execute(&mut *tx)
                     .await
                     .map_err(db_error)?;
@@ -1822,11 +1822,11 @@ async fn import_bundle(
                 break;
             }
             Err(_) => {
-                sqlx::query("ROLLBACK TO SAVEPOINT import_note")
+                sql_query!("ROLLBACK TO SAVEPOINT import_note")
                     .execute(&mut *tx)
                     .await
                     .map_err(db_error)?;
-                sqlx::query("RELEASE SAVEPOINT import_note")
+                sql_query!("RELEASE SAVEPOINT import_note")
                     .execute(&mut *tx)
                     .await
                     .map_err(db_error)?;
@@ -2274,7 +2274,7 @@ pub async fn digest_summary(state: &AppState, user_id: Uuid) -> Result<Value, Ap
     db::set_rls_user(&mut *tx, user_id, "")
         .await
         .map_err(db_error)?;
-    let recent = sqlx::query(
+    let recent = sql_query!(
         "SELECT id, title, updated_at FROM vault_notes WHERE user_id = $1 \
          ORDER BY updated_at DESC LIMIT 5",
     )
@@ -2282,7 +2282,7 @@ pub async fn digest_summary(state: &AppState, user_id: Uuid) -> Result<Value, Ap
     .fetch_all(&mut *tx)
     .await
     .map_err(db_error)?;
-    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM vault_notes WHERE user_id = $1")
+    let total: i64 = sql_query_scalar_infer!("SELECT count(*) FROM vault_notes WHERE user_id = $1")
         .bind(user_id)
         .fetch_one(&mut *tx)
         .await
