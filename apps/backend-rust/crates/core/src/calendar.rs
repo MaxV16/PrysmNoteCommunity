@@ -14,11 +14,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::compat::{DateTime, NaiveDate, Utc};
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{json, Value};
 use sqlx::{PgConnection, PgPool, Row};
 use tokio::sync::Semaphore;
@@ -97,7 +97,7 @@ pub async fn store_tokens(
     user_id: Uuid,
     access_token: &str,
     refresh_token: Option<&str>,
-    expiry: Option<DateTime<Utc>>,
+    expiry: Option<DateTime>,
 ) -> Result<(), sqlx::Error> {
     let enc_access =
         encrypt_token(key, access_token).map_err(|_| sqlx::Error::Protocol("encrypt".into()))?;
@@ -317,7 +317,7 @@ fn enc(value: &str) -> String {
 pub struct OAuthTokens {
     pub access_token: String,
     pub refresh_token: Option<String>,
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<DateTime>,
 }
 
 pub async fn exchange_code(
@@ -368,7 +368,7 @@ pub async fn exchange_code(
     let expires_at = body
         .get("expires_in")
         .and_then(|v| v.as_i64())
-        .map(|secs| Utc::now() + chrono::Duration::seconds(secs));
+        .map(|secs| Utc::now() + crate::compat::Duration::seconds(secs));
     Ok(OAuthTokens {
         access_token,
         refresh_token,
@@ -609,7 +609,7 @@ pub async fn pull_and_import_events(
     calendar_ids: Option<Vec<String>>,
 ) -> Value {
     let calendars = calendar_ids.unwrap_or_else(|| vec!["primary".to_string()]);
-    let time_min = (Utc::now() - chrono::Duration::days(IMPORT_LOOKBACK_DAYS))
+    let time_min = (Utc::now() - crate::compat::Duration::days(IMPORT_LOOKBACK_DAYS))
         .format("%Y-%m-%dT%H:%M:%SZ")
         .to_string();
 
@@ -760,7 +760,10 @@ pub async fn sync_all_tasks_tracked(
             Ok(tx) => tx,
             Err(_) => return empty(),
         };
-        if crate::db::set_rls_user(&mut *tx, user_id, "").await.is_err() {
+        if crate::db::set_rls_user(&mut *tx, user_id, "")
+            .await
+            .is_err()
+        {
             return empty();
         }
         let rows = match sql_query!(&sql)
@@ -835,7 +838,10 @@ async fn load_push_event_ids(
     let Ok(mut tx) = pool.begin().await else {
         return HashMap::new();
     };
-    if crate::db::set_rls_user(&mut *tx, user_id, "").await.is_err() {
+    if crate::db::set_rls_user(&mut *tx, user_id, "")
+        .await
+        .is_err()
+    {
         return HashMap::new();
     }
     let rows = sql_query!(
@@ -871,7 +877,10 @@ async fn save_push_result(
     let Ok(mut tx) = pool.begin().await else {
         return false;
     };
-    if crate::db::set_rls_user(&mut *tx, user_id, "").await.is_err() {
+    if crate::db::set_rls_user(&mut *tx, user_id, "")
+        .await
+        .is_err()
+    {
         return false;
     }
     let result = if update {
@@ -972,7 +981,7 @@ async fn due_for_pull(pool: &PgPool, settings: &Settings) -> Vec<Uuid> {
         let Ok(user_id) = row.try_get::<Uuid, _>("user_id") else {
             continue;
         };
-        let last: Option<DateTime<Utc>> = row.try_get("last_pulled_at").ok().flatten();
+        let last: Option<DateTime> = row.try_get("last_pulled_at").ok().flatten();
         let _ = db::set_rls_user(&mut tx, user_id, "").await;
         let user_interval =
             get_user_calendar_interval(&mut tx, user_id, settings.gcal_pull_interval()).await;
@@ -1070,7 +1079,7 @@ async fn status(
             if access.is_empty() {
                 return Ok(Json(json!({ "connected": false, "last_synced_at": null })));
             }
-            let last: Option<DateTime<Utc>> = row.try_get("last_pulled_at").ok().flatten();
+            let last: Option<DateTime> = row.try_get("last_pulled_at").ok().flatten();
             Ok(Json(json!({
                 "connected": true,
                 "last_synced_at": last.map(|d| d.to_rfc3339()),
@@ -1104,7 +1113,7 @@ async fn pull(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<
         ));
     }
     let refresh: Option<String> = row.try_get("refresh_token").ok().flatten();
-    let last_pulled: Option<DateTime<Utc>> = row.try_get("last_pulled_at").ok().flatten();
+    let last_pulled: Option<DateTime> = row.try_get("last_pulled_at").ok().flatten();
 
     let min_interval = state.settings.calendar_manual_sync_min_interval() as i64;
     if let Some(last) = last_pulled {

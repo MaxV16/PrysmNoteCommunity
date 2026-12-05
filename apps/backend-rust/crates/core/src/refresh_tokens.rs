@@ -22,7 +22,7 @@
 //! expired ones (`refresh_tokens.expires_at < now()`). Lookups are indexed by
 //! the primary-key `token_hash`, so the check is a single index probe.
 
-use chrono::{DateTime, Utc};
+use crate::compat::{DateTime, Utc};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -117,8 +117,8 @@ pub async fn consume(
     };
 
     let family_id: Uuid = row.get("family_id");
-    let rotated_at: Option<DateTime<Utc>> = row.get("rotated_at");
-    let revoked_at: Option<DateTime<Utc>> = row.get("revoked_at");
+    let rotated_at: Option<DateTime> = row.get("rotated_at");
+    let revoked_at: Option<DateTime> = row.get("revoked_at");
 
     if revoked_at.is_some() {
         // Second strike: this row was revoked individually by an earlier stale
@@ -218,8 +218,8 @@ pub async fn is_usable(pool: &PgPool, token: &str) -> Result<bool, sqlx::Error> 
     .await?;
     let Some(row) = row else { return Ok(true) };
 
-    let rotated_at: Option<DateTime<Utc>> = row.get("rotated_at");
-    let revoked_at: Option<DateTime<Utc>> = row.get("revoked_at");
+    let rotated_at: Option<DateTime> = row.get("rotated_at");
+    let revoked_at: Option<DateTime> = row.get("revoked_at");
     if revoked_at.is_some() {
         return Ok(false);
     }
@@ -283,7 +283,10 @@ mod tests {
         assert_eq!(replay_verdict(ROTATION_GRACE_SECS), ReplayVerdict::Accept);
         assert_eq!(replay_verdict(REUSE_TOLERANCE_SECS), ReplayVerdict::Accept);
         // A day-old token replayed means someone kept a copy.
-        assert_eq!(replay_verdict(REUSE_TOLERANCE_SECS + 1), ReplayVerdict::Revoke);
+        assert_eq!(
+            replay_verdict(REUSE_TOLERANCE_SECS + 1),
+            ReplayVerdict::Revoke
+        );
         assert_eq!(replay_verdict(86_400), ReplayVerdict::Revoke);
     }
 

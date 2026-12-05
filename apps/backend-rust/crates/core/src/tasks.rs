@@ -12,11 +12,11 @@
 
 use std::time::Duration;
 
+use crate::compat::{DateTime, NaiveDate, NaiveTime, Utc};
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 use sqlx::{PgConnection, PgPool, Row};
@@ -36,7 +36,7 @@ use crate::AppState;
 const MAX_READ_EXPANSION_DAYS: i64 = 92;
 
 fn expansion_end(from: NaiveDate, to: NaiveDate) -> NaiveDate {
-    to.min(from + chrono::Duration::days(MAX_READ_EXPANSION_DAYS))
+    to.min(from + crate::compat::Duration::days(MAX_READ_EXPANSION_DAYS))
 }
 
 const TITLE_MAX: usize = 5000;
@@ -340,7 +340,7 @@ struct NewTask {
     estimated_minutes: Option<i32>,
     list_id: Option<Uuid>,
     reminder_enabled: bool,
-    reminder_at: Option<DateTime<Utc>>,
+    reminder_at: Option<DateTime>,
     reminder_inapp: bool,
     reminder_push: bool,
     reminder_email: bool,
@@ -372,7 +372,7 @@ struct TaskPatch {
     reminder_enabled: Option<bool>,
     /// `Some(None)` clears the scheduled reminder, `Some(Some(..))` sets it and
     /// `None` leaves it unchanged.
-    reminder_at: Option<Option<DateTime<Utc>>>,
+    reminder_at: Option<Option<DateTime>>,
     reminder_inapp: Option<bool>,
     reminder_push: Option<bool>,
     reminder_email: Option<bool>,
@@ -411,11 +411,11 @@ fn parse_time_field(value: Option<&str>) -> Result<Option<NaiveTime>, ApiError> 
     }
 }
 
-fn parse_datetime(value: &str) -> Option<DateTime<Utc>> {
+fn parse_datetime(value: &str) -> Option<DateTime> {
     task::parse_datetime(value)
 }
 
-fn parse_reminder_at(value: Option<&str>) -> Result<Option<DateTime<Utc>>, ApiError> {
+fn parse_reminder_at(value: Option<&str>) -> Result<Option<DateTime>, ApiError> {
     match value.map(str::trim).filter(|raw| !raw.is_empty()) {
         None => Ok(None),
         Some(raw) => parse_datetime(raw).map(Some).ok_or_else(|| {
@@ -440,14 +440,15 @@ async fn section_owned(
     id: Uuid,
     user_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    Ok(
-        sql_query_scalar!(i32, "SELECT 1 FROM board_sections WHERE id = $1 AND user_id = $2")
-            .bind(id)
-            .bind(user_id)
-            .fetch_optional(&mut *conn)
-            .await?
-            .is_some(),
+    Ok(sql_query_scalar!(
+        i32,
+        "SELECT 1 FROM board_sections WHERE id = $1 AND user_id = $2"
     )
+    .bind(id)
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .is_some())
 }
 
 async fn tag_owned(conn: &mut PgConnection, id: Uuid, user_id: Uuid) -> Result<bool, sqlx::Error> {
@@ -2894,7 +2895,7 @@ mod tests {
                 .unwrap();
         let app = router().with_state(state.clone());
 
-        let today = chrono::Utc::now().date_naive();
+        let today = crate::compat::Utc::now().date_naive();
         let res = call(
             app.clone(),
             "POST",
@@ -2942,7 +2943,7 @@ mod tests {
             &format!(
                 "/api/tasks/?date_from={}&date_to={}",
                 today,
-                today + chrono::Duration::days(30)
+                today + crate::compat::Duration::days(30)
             ),
             &token,
             None,
@@ -2974,7 +2975,7 @@ mod tests {
         )
         .bind(template_uuid)
         .bind(today)
-        .bind(today + chrono::Duration::days(30))
+        .bind(today + crate::compat::Duration::days(30))
         .fetch_one(&state.pool)
         .await
         .unwrap();
@@ -3018,7 +3019,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(future, 0, "upcoming occurrences must be cleared after stop");
-        let ended: Option<chrono::NaiveDate> =
+        let ended: Option<crate::compat::NaiveDate> =
             sql_query_scalar_infer!("SELECT recurrence_end_date FROM tasks WHERE id = $1")
                 .bind(template_uuid)
                 .fetch_one(&state.pool)
@@ -3084,11 +3085,12 @@ mod tests {
         assert_eq!(purged, 2, "old parent + descendant must be purged");
         tx.commit().await.unwrap();
 
-        let remaining: Vec<Uuid> = sql_query_scalar_infer!("SELECT id FROM tasks WHERE user_id = $1")
-            .bind(user.id)
-            .fetch_all(&state.pool)
-            .await
-            .unwrap();
+        let remaining: Vec<Uuid> =
+            sql_query_scalar_infer!("SELECT id FROM tasks WHERE user_id = $1")
+                .bind(user.id)
+                .fetch_all(&state.pool)
+                .await
+                .unwrap();
         assert_eq!(remaining, vec![recent], "recent trash must survive");
 
         let _ = old_child;

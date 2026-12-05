@@ -45,8 +45,11 @@ const nextConfig: NextConfig = {
               // Cloudflare Web Analytics beacon (static.cloudflareinsights.com)
               // is loaded as an afterInteractive script when
               // NEXT_PUBLIC_CF_ANALYTICS_BEACON is set.
-              "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com" +
-                (isProd ? "" : " 'unsafe-eval'"),
+              // Prerendered pages get an exact per-route sha256 allowlist from
+              // scripts/csp-hashes.mjs after the build; the static value here is
+              // the fallback used before that step (dev) and for unknown paths.
+              "script-src 'self' https://static.cloudflareinsights.com" +
+                (isProd ? "" : " 'unsafe-inline' 'unsafe-eval'"),
               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
               // TMDB hosts: posters/search thumbs/provider logos (image.tmdb.org)
               // + the TMDB attribution logo in the watchlist footer

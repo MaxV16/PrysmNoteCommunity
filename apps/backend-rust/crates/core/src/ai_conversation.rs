@@ -2,6 +2,8 @@
 //! `models/ai_conversation.py` and `models/ai_session.py`.
 
 use serde_json::Value;
+
+use crate::compat::DateTime;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -73,7 +75,7 @@ pub struct ConversationRow {
     pub role: String,
     pub content: String,
     pub tool_calls: Option<Value>,
-    pub created_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub created_at: Option<DateTime>,
 }
 
 /// All messages of a session, oldest first.
@@ -105,7 +107,7 @@ pub async fn list_conversation(
 pub struct SessionSummary {
     pub session_id: Uuid,
     pub message_count: i64,
-    pub last_message_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_message_at: Option<DateTime>,
 }
 
 /// Grouped sessions for a user, newest activity first.

@@ -3,11 +3,11 @@
 //! Mirrors the Python `routers/task_links.py` contract. Both endpoints of a
 //! link must be active tasks owned by the caller; duplicate links are a 409.
 
+use crate::compat::DateTime;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{PgConnection, Row};
@@ -70,7 +70,7 @@ fn valid_link_type(link_type: &str) -> bool {
 }
 
 /// Format a timestamp the way Python's `str(datetime)` does.
-fn python_datetime(dt: DateTime<Utc>) -> String {
+fn python_datetime(dt: DateTime) -> String {
     if dt.timestamp_subsec_micros() == 0 {
         dt.format("%Y-%m-%d %H:%M:%S+00:00").to_string()
     } else {
@@ -83,7 +83,8 @@ async fn task_is_owned_active(
     task_id: Uuid,
     user_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    Ok(sql_query_scalar!(i32, 
+    Ok(sql_query_scalar!(
+        i32,
         "SELECT 1 FROM tasks WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL",
     )
     .bind(task_id)
@@ -113,7 +114,9 @@ async fn list_links(
 ) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
     let rows = match query.task_id.as_deref() {
         Some(raw) => {
             let task_id = require_uuid(raw)?;
@@ -139,7 +142,7 @@ async fn list_links(
     let out: Vec<Value> = rows
         .iter()
         .map(|row| {
-            let created: DateTime<Utc> = row.try_get("created_at").unwrap();
+            let created: DateTime = row.try_get("created_at").unwrap();
             let mut value = link_json(row);
             value["created_at"] = Value::String(python_datetime(created));
             value
@@ -159,11 +162,14 @@ async fn create_link(
     let target_id = require_uuid(&req.target_task_id)?;
     if !valid_link_type(&req.link_type) {
         return Err(ApiError::Unprocessable(
-            "Invalid link type. Must be one of: blocks, depends_on, duplicates, related".to_string(),
+            "Invalid link type. Must be one of: blocks, depends_on, duplicates, related"
+                .to_string(),
         ));
     }
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
     if !task_is_owned_active(&mut *tx, source_id, user.user_id)
         .await
         .map_err(db_error)?
@@ -213,7 +219,9 @@ async fn delete_link(
     let user = require_user(&state, &headers)?;
     let link_id = require_uuid(&link_id)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
     let result = sql_query!("DELETE FROM task_links WHERE id = $1 AND user_id = $2")
         .bind(link_id)
         .bind(user.user_id)
@@ -284,13 +292,18 @@ mod tests {
             builder = builder.header("content-type", "application/json");
         }
         let request = builder
-            .body(body.map(|b| Body::from(b.to_string())).unwrap_or_else(Body::empty))
+            .body(
+                body.map(|b| Body::from(b.to_string()))
+                    .unwrap_or_else(Body::empty),
+            )
             .unwrap();
         app.oneshot(request).await.unwrap()
     }
 
     async fn body_json(res: axum::response::Response) -> Value {
-        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
@@ -315,8 +328,9 @@ mod tests {
         let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
             .await
             .unwrap();
-        let token = crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
-            .unwrap();
+        let token =
+            crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
+                .unwrap();
         let app = router()
             .merge(crate::tasks::router())
             .with_state(state.clone());
@@ -358,7 +372,14 @@ mod tests {
         let links = body_json(res).await;
         assert!(links.as_array().unwrap().iter().any(|l| l["id"] == link_id));
 
-        let res = call(app.clone(), "DELETE", &format!("/api/task-links/{link_id}"), &token, None).await;
+        let res = call(
+            app.clone(),
+            "DELETE",
+            &format!("/api/task-links/{link_id}"),
+            &token,
+            None,
+        )
+        .await;
         assert_eq!(res.status(), StatusCode::OK);
 
         sql_query!("DELETE FROM users WHERE id = $1")

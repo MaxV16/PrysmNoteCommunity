@@ -65,7 +65,9 @@ fn b64url_decode(value: &str) -> Result<Vec<u8>, String> {
     if rem != 0 {
         padded.push_str(&"=".repeat(4 - rem));
     }
-    URL_SAFE.decode(padded.as_bytes()).map_err(|err| err.to_string())
+    URL_SAFE
+        .decode(padded.as_bytes())
+        .map_err(|err| err.to_string())
 }
 
 /// RFC 2104 HMAC-SHA256, used to build HKDF (no extra crypto dependency).
@@ -179,7 +181,9 @@ fn encrypt_payload(plaintext: &[u8], p256dh: &str, auth: &str) -> Result<Vec<u8>
 
     let (ecdh_private, ecdh_public) = ecdh_keypair()?;
     let mut deriver = Deriver::new(&ecdh_private).map_err(|err| err.to_string())?;
-    deriver.set_peer(&peer_pkey).map_err(|err| err.to_string())?;
+    deriver
+        .set_peer(&peer_pkey)
+        .map_err(|err| err.to_string())?;
     let ecdh_secret = deriver.derive_to_vec().map_err(|err| err.to_string())?;
 
     let auth_secret = b64url_decode(auth)?;
@@ -217,7 +221,7 @@ fn vapid_public_bytes(settings: &Settings) -> Result<Vec<u8>, String> {
 /// `json.dumps` spacing so the signed bytes are identical.
 fn sign_vapid_jwt(settings: &Settings) -> Result<String, String> {
     let header = b64url_encode(br#"{"typ": "JWT", "alg": "ES256"}"#);
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::compat::Utc::now().timestamp();
     let subject = serde_json::to_string(&settings.vapid_subject).map_err(|err| err.to_string())?;
     let claims_json = format!(
         r#"{{"aud": "{VAPID_AUDIENCE}", "exp": {}, "sub": {subject}}}"#,
@@ -228,8 +232,7 @@ fn sign_vapid_jwt(settings: &Settings) -> Result<String, String> {
 
     let pkey = PKey::private_key_from_pem(settings.vapid_private_key.as_bytes())
         .map_err(|err| err.to_string())?;
-    let mut signer =
-        Signer::new(MessageDigest::sha256(), &pkey).map_err(|err| err.to_string())?;
+    let mut signer = Signer::new(MessageDigest::sha256(), &pkey).map_err(|err| err.to_string())?;
     signer
         .update(signing_input.as_bytes())
         .map_err(|err| err.to_string())?;

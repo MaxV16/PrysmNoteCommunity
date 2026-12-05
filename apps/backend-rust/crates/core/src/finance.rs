@@ -6,12 +6,12 @@
 //! `sqlx::types::Decimal`, and the finance tables are RLS-protected so every
 //! handler opens a transaction and sets `app.user_id`.
 
+use crate::compat::NaiveDate;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{Datelike, NaiveDate};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::types::Decimal;
@@ -84,17 +84,17 @@ fn item_step(item: &ItemRow) -> Option<(String, i32)> {
 fn advance_date(date: NaiveDate, unit: &str, interval: i32) -> NaiveDate {
     let n = interval.max(1);
     match unit {
-        "day" => date + chrono::Duration::days(n as i64),
-        "week" | "weekly" => date + chrono::Duration::weeks(n as i64),
+        "day" => date + crate::compat::Duration::days(n as i64),
+        "week" | "weekly" => date + crate::compat::Duration::weeks(n as i64),
         "month" | "monthly" => date
-            .checked_add_months(chrono::Months::new(n as u32))
+            .checked_add_months(crate::compat::Months::new(n as u32))
             .unwrap_or(date),
         "quarter" | "quarterly" => date
-            .checked_add_months(chrono::Months::new((n * 3) as u32))
+            .checked_add_months(crate::compat::Months::new((n * 3) as u32))
             .unwrap_or(date),
         "year" | "yearly" => date.with_year(date.year() + n).unwrap_or(date),
         _ => date
-            .checked_add_months(chrono::Months::new(n as u32))
+            .checked_add_months(crate::compat::Months::new(n as u32))
             .unwrap_or(date),
     }
 }
@@ -191,9 +191,10 @@ async fn fetch_item(
     user_id: Uuid,
     id: Uuid,
 ) -> Result<Option<ItemRow>, sqlx::Error> {
-    sql_query_as!(ItemRow, &format!(
-        "SELECT {ITEM_COLUMNS} FROM financial_items WHERE id = $1 AND user_id = $2"
-    ))
+    sql_query_as!(
+        ItemRow,
+        &format!("SELECT {ITEM_COLUMNS} FROM financial_items WHERE id = $1 AND user_id = $2")
+    )
     .bind(id)
     .bind(user_id)
     .fetch_optional(&mut *conn)
@@ -236,9 +237,12 @@ async fn list_items(
     db::set_rls_user(&mut conn, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let rows = sql_query_as!(ItemRow, &format!(
-        "SELECT {ITEM_COLUMNS} FROM financial_items WHERE user_id = $1 ORDER BY created_at ASC"
-    ))
+    let rows = sql_query_as!(
+        ItemRow,
+        &format!(
+            "SELECT {ITEM_COLUMNS} FROM financial_items WHERE user_id = $1 ORDER BY created_at ASC"
+        )
+    )
     .bind(user.user_id)
     .fetch_all(&mut *conn)
     .await
@@ -486,10 +490,13 @@ async fn list_debts(
     db::set_rls_user(&mut conn, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let rows = sql_query_as!(ItemRow, &format!(
+    let rows = sql_query_as!(
+        ItemRow,
+        &format!(
         "SELECT {ITEM_COLUMNS} FROM financial_items WHERE user_id = $1 AND principal IS NOT NULL \
          AND paid_off_at IS NULL ORDER BY created_at ASC"
-    ))
+    )
+    )
     .bind(user.user_id)
     .fetch_all(&mut *conn)
     .await
@@ -568,10 +575,13 @@ async fn list_transactions(
             .await
             .map_err(db_error)?
         }
-        None => sql_query_as!(TxnRow, &format!(
-            "SELECT {TXN_COLUMNS} FROM financial_transactions WHERE user_id = $1 \
+        None => sql_query_as!(
+            TxnRow,
+            &format!(
+                "SELECT {TXN_COLUMNS} FROM financial_transactions WHERE user_id = $1 \
              ORDER BY date DESC LIMIT 500"
-        ))
+            )
+        )
         .bind(user.user_id)
         .fetch_all(&mut *conn)
         .await
@@ -595,10 +605,13 @@ async fn create_transaction(
     db::set_rls_user(&mut conn, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let row = sql_query_as!(TxnRow, &format!(
+    let row = sql_query_as!(
+        TxnRow,
+        &format!(
         "INSERT INTO financial_transactions (user_id, date, amount, counterparty, description, \
          category, source) VALUES ($1,$2,$3,$4,$5,$6,'manual') RETURNING {TXN_COLUMNS}"
-    ))
+    )
+    )
     .bind(user.user_id)
     .bind(date)
     .bind(dec(payload.amount))
@@ -636,9 +649,12 @@ async fn resolve_item(
         });
     }
 
-    let exact = sql_query_as!(ItemRow, &format!(
+    let exact = sql_query_as!(
+        ItemRow,
+        &format!(
         "SELECT {ITEM_COLUMNS} FROM financial_items WHERE user_id = $1 AND lower(name) = lower($2)"
-    ))
+    )
+    )
     .bind(user_id)
     .bind(trimmed)
     .fetch_all(&mut *conn)
@@ -650,10 +666,13 @@ async fn resolve_item(
         return Ok(ambiguous(&exact));
     }
 
-    let like = sql_query_as!(ItemRow, &format!(
+    let like = sql_query_as!(
+        ItemRow,
+        &format!(
         "SELECT {ITEM_COLUMNS} FROM financial_items WHERE user_id = $1 AND lower(name) LIKE $2 \
          ORDER BY created_at ASC LIMIT 10"
-    ))
+    )
+    )
     .bind(user_id)
     .bind(format!("%{}%", trimmed.to_lowercase()))
     .fetch_all(&mut *conn)
@@ -818,9 +837,10 @@ async fn reverse_transaction(
             "code": "invalid_transaction_id",
         }));
     };
-    let Some(txn) = sql_query_as!(TxnRow, &format!(
-        "SELECT {TXN_COLUMNS} FROM financial_transactions WHERE id = $1 AND user_id = $2"
-    ))
+    let Some(txn) = sql_query_as!(
+        TxnRow,
+        &format!("SELECT {TXN_COLUMNS} FROM financial_transactions WHERE id = $1 AND user_id = $2")
+    )
     .bind(txn_id)
     .bind(user_id)
     .fetch_optional(&mut *conn)
@@ -961,10 +981,13 @@ async fn list_receivables(
     db::set_rls_user(&mut conn, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let rows = sql_query_as!(ItemRow, &format!(
-        "SELECT {ITEM_COLUMNS} FROM financial_items WHERE user_id = $1 AND receivable = true \
+    let rows = sql_query_as!(
+        ItemRow,
+        &format!(
+            "SELECT {ITEM_COLUMNS} FROM financial_items WHERE user_id = $1 AND receivable = true \
          AND settled_at IS NULL ORDER BY due_date ASC NULLS LAST, created_at ASC"
-    ))
+        )
+    )
     .bind(user.user_id)
     .fetch_all(&mut *conn)
     .await
@@ -984,16 +1007,19 @@ async fn list_upcoming_income(
     db::set_rls_user(&mut conn, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let rows = sql_query_as!(ItemRow, &format!(
+    let rows = sql_query_as!(
+        ItemRow,
+        &format!(
         "SELECT {ITEM_COLUMNS} FROM financial_items WHERE user_id = $1 AND direction = 'income' \
          AND paid_off_at IS NULL AND settled_at IS NULL ORDER BY created_at ASC"
-    ))
+    )
+    )
     .bind(user.user_id)
     .fetch_all(&mut *conn)
     .await
     .map_err(db_error)?;
 
-    let today = chrono::Utc::now().date_naive();
+    let today = crate::compat::Utc::now().date_naive();
     let mut upcoming: Vec<(Option<NaiveDate>, Value)> = Vec::new();
     for row in &rows {
         let next = if row.kind == "recurring" {
@@ -1078,7 +1104,7 @@ async fn settle_route(
     let user = require_user(&state, &headers)?;
     let date_raw = body.get("date").and_then(|v| v.as_str()).unwrap_or("");
     let settle_date = if date_raw.is_empty() {
-        chrono::Utc::now().date_naive()
+        crate::compat::Utc::now().date_naive()
     } else {
         NaiveDate::parse_from_str(date_raw, "%Y-%m-%d")
             .map_err(|_| ApiError::Unprocessable("date (YYYY-MM-DD) is required".to_string()))?
@@ -1207,10 +1233,13 @@ pub async fn svc_link_finance_task(
     db::set_rls_user(&mut tx, user_id, "")
         .await
         .map_err(db_error)?;
-    let row = sql_query_as!(ItemRow, &format!(
-        "UPDATE financial_items SET linked_task_id = $1 WHERE id = $2 AND user_id = $3 \
+    let row = sql_query_as!(
+        ItemRow,
+        &format!(
+            "UPDATE financial_items SET linked_task_id = $1 WHERE id = $2 AND user_id = $3 \
          RETURNING {ITEM_COLUMNS}"
-    ))
+        )
+    )
     .bind(task_id)
     .bind(id)
     .bind(user_id)

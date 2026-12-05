@@ -102,7 +102,7 @@ pub fn prune() {
 /// Record a token as revoked in the in-process cache and Redis. `expires_at`
 /// is the token's `exp` (unix seconds), so cache entries never outlive it.
 pub async fn mark_revoked(jti: &str, expires_at: i64) {
-    let remaining = expires_at.saturating_sub(chrono::Utc::now().timestamp());
+    let remaining = expires_at.saturating_sub(crate::compat::Utc::now().timestamp());
     if remaining <= 0 {
         return;
     }
@@ -122,7 +122,7 @@ pub async fn mark_revoked(jti: &str, expires_at: i64) {
 
 /// Whether `jti` is currently revoked. See the module-level failure policy.
 pub async fn is_revoked(pool: &PgPool, redis: &RedisPool, jti: &str, expires_at: i64) -> bool {
-    let remaining = expires_at.saturating_sub(chrono::Utc::now().timestamp());
+    let remaining = expires_at.saturating_sub(crate::compat::Utc::now().timestamp());
     // Match `jsonwebtoken`: it rejects a token only when `exp < now`, so the
     // exact second where `exp == now` is still a valid token. Treating it as
     // expired here 401'd every request (including `/api/auth/refresh`) during
@@ -231,7 +231,7 @@ mod tests {
         let jti = format!("test-boundary-{}", uuid::Uuid::new_v4());
         let pool = crate::db::connect_lazy("postgres://prysm:prysm@127.0.0.1:1/prysm");
         let redis = RedisPool::from_url("");
-        let now = chrono::Utc::now().timestamp();
+        let now = crate::compat::Utc::now().timestamp();
         // Seed a known-good entry so the check never needs a database.
         cache_put(&jti, false, Duration::from_secs(60));
         assert!(!is_revoked(&pool, &redis, &jti, now + 60).await);
@@ -250,7 +250,7 @@ mod tests {
         let jti = format!("test-invalidate-{}", uuid::Uuid::new_v4());
         cache_put(&jti, false, Duration::from_secs(60));
         assert!(!cache_get(&jti).unwrap().revoked);
-        mark_revoked(&jti, chrono::Utc::now().timestamp() + 60).await;
+        mark_revoked(&jti, crate::compat::Utc::now().timestamp() + 60).await;
         assert!(cache_get(&jti).unwrap().revoked);
     }
 }

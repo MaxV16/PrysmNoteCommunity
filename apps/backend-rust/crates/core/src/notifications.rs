@@ -3,11 +3,11 @@
 //! `/api/notifications` router. Unlike Python, the `/test` endpoint is gated OFF
 //! in production (it sends real push/email on demand).
 
+use crate::compat::{DateTime, Duration, NaiveDate, Utc};
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{Duration, NaiveDate, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
@@ -28,7 +28,10 @@ const ALLOWED_PUSH_HOSTS: &[&str] = &[
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/notifications/prefs", get(get_prefs).patch(update_prefs))
+        .route(
+            "/api/notifications/prefs",
+            get(get_prefs).patch(update_prefs),
+        )
         .route("/api/notifications/reminder-tasks", get(reminder_tasks))
         .route("/api/notifications/due-reminders", get(due_reminders))
         .route(
@@ -40,7 +43,10 @@ pub fn router() -> Router<AppState> {
             "/api/notifications/subscribe",
             axum::routing::post(subscribe).delete(unsubscribe),
         )
-        .route("/api/notifications/test", axum::routing::post(test_notification))
+        .route(
+            "/api/notifications/test",
+            axum::routing::post(test_notification),
+        )
 }
 
 #[derive(Deserialize)]
@@ -140,7 +146,8 @@ fn valid_reminder_time(value: &str) -> bool {
     if bytes.len() != 5 || bytes[2] != b':' {
         return false;
     }
-    if !bytes[0..2].iter().all(|b| b.is_ascii_digit()) || !bytes[3..5].iter().all(|b| b.is_ascii_digit())
+    if !bytes[0..2].iter().all(|b| b.is_ascii_digit())
+        || !bytes[3..5].iter().all(|b| b.is_ascii_digit())
     {
         return false;
     }
@@ -153,7 +160,9 @@ fn validate_push_endpoint(endpoint: &str) -> Result<(), ApiError> {
     let parsed = url::Url::parse(endpoint)
         .map_err(|_| ApiError::BadRequest("Push endpoint must be an https URL".to_string()))?;
     if parsed.scheme() != "https" {
-        return Err(ApiError::BadRequest("Push endpoint must be an https URL".to_string()));
+        return Err(ApiError::BadRequest(
+            "Push endpoint must be an https URL".to_string(),
+        ));
     }
     let host = parsed
         .host_str()
@@ -255,12 +264,14 @@ async fn update_prefs(
             .map_err(db_error)?;
     }
     if let Some(value) = payload.sound {
-        sql_query!("UPDATE user_notification_prefs SET sound = $1, updated_at = now() WHERE user_id = $2")
-            .bind(value)
-            .bind(user.user_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(db_error)?;
+        sql_query!(
+            "UPDATE user_notification_prefs SET sound = $1, updated_at = now() WHERE user_id = $2"
+        )
+        .bind(value)
+        .bind(user.user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
     }
 
     let prefs = load_prefs(&mut *tx, user.user_id).await.map_err(db_error)?;
@@ -363,7 +374,7 @@ async fn due_reminders(
             let id: Uuid = row.try_get("id").unwrap();
             let due: Option<NaiveDate> = row.try_get("due_date").unwrap();
             let start: Option<NaiveDate> = row.try_get("start_date").unwrap();
-            let at: Option<chrono::DateTime<Utc>> = row.try_get("reminder_at").unwrap();
+            let at: Option<DateTime> = row.try_get("reminder_at").unwrap();
             json!({
                 "id": id.to_string(),
                 "title": row.try_get::<String, _>("title").unwrap(),
@@ -396,7 +407,10 @@ async fn upcoming_reminders(
     Query(query): Query<ReminderQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
-    let limit = query.limit.unwrap_or(REMINDER_TASKS_MAX).clamp(1, REMINDER_TASKS_MAX);
+    let limit = query
+        .limit
+        .unwrap_or(REMINDER_TASKS_MAX)
+        .clamp(1, REMINDER_TASKS_MAX);
     let now = Utc::now();
     let until = now + Duration::days(UPCOMING_REMINDER_DAYS);
 
@@ -433,7 +447,7 @@ async fn upcoming_reminders(
             let id: Uuid = row.try_get("id").unwrap();
             let due: Option<NaiveDate> = row.try_get("due_date").unwrap();
             let start: Option<NaiveDate> = row.try_get("start_date").unwrap();
-            let at: Option<chrono::DateTime<Utc>> = row.try_get("reminder_at").unwrap();
+            let at: Option<DateTime> = row.try_get("reminder_at").unwrap();
             json!({
                 "id": id.to_string(),
                 "title": row.try_get::<String, _>("title").unwrap(),
@@ -609,7 +623,13 @@ mod tests {
         Some(AppState::lazy(settings))
     }
 
-    async fn call(app: &Router, method: &str, uri: &str, token: &str, body: Option<Value>) -> axum::response::Response {
+    async fn call(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        token: &str,
+        body: Option<Value>,
+    ) -> axum::response::Response {
         let mut builder = Request::builder()
             .method(method)
             .uri(uri)
@@ -625,7 +645,9 @@ mod tests {
     }
 
     async fn body_json(res: axum::response::Response) -> Value {
-        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     }
 
@@ -643,7 +665,9 @@ mod tests {
     #[test]
     fn push_endpoint_validation() {
         assert!(validate_push_endpoint("https://fcm.googleapis.com/fcm/send/abc").is_ok());
-        assert!(validate_push_endpoint("https://updates.push.services.mozilla.com/wpush/v2/x").is_ok());
+        assert!(
+            validate_push_endpoint("https://updates.push.services.mozilla.com/wpush/v2/x").is_ok()
+        );
         assert!(validate_push_endpoint("http://fcm.googleapis.com/x").is_err());
         assert!(validate_push_endpoint("https://evil.example.com/x").is_err());
     }
@@ -657,7 +681,9 @@ mod tests {
         let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
             .await
             .unwrap();
-        let token = crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0).unwrap();
+        let token =
+            crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
+                .unwrap();
         let app = router().with_state(state.clone());
 
         let res = call(&app, "GET", "/api/notifications/prefs", &token, None).await;
@@ -719,7 +745,7 @@ mod tests {
         user_id: Uuid,
         title: &str,
         status: &str,
-        reminder_at: chrono::DateTime<Utc>,
+        reminder_at: DateTime,
     ) -> Uuid {
         sql_query!(
             "INSERT INTO tasks \
@@ -749,28 +775,66 @@ mod tests {
             .await
             .unwrap();
         let other_email = format!("rust-notif-other-{}@test.local", uuid::Uuid::new_v4());
-        let other = crate::user::create_email_user(
-            &state.pool,
-            &other_email,
-            "not-a-real-hash",
-            None,
-        )
-        .await
-        .unwrap();
+        let other =
+            crate::user::create_email_user(&state.pool, &other_email, "not-a-real-hash", None)
+                .await
+                .unwrap();
         let token =
             crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
                 .unwrap();
         let app = router().with_state(state.clone());
 
         let now = Utc::now();
-        let soon = insert_reminder_task(&state.pool, user.id, "Soon", "todo", now + Duration::hours(1)).await;
-        let later = insert_reminder_task(&state.pool, user.id, "Later", "todo", now + Duration::hours(2)).await;
+        let soon = insert_reminder_task(
+            &state.pool,
+            user.id,
+            "Soon",
+            "todo",
+            now + Duration::hours(1),
+        )
+        .await;
+        let later = insert_reminder_task(
+            &state.pool,
+            user.id,
+            "Later",
+            "todo",
+            now + Duration::hours(2),
+        )
+        .await;
         // Past, far outside the window, and finished tasks must all be excluded.
-        insert_reminder_task(&state.pool, user.id, "Past", "todo", now - Duration::hours(1)).await;
-        insert_reminder_task(&state.pool, user.id, "Far", "todo", now + Duration::days(90)).await;
-        insert_reminder_task(&state.pool, user.id, "Done", "done", now + Duration::hours(1)).await;
+        insert_reminder_task(
+            &state.pool,
+            user.id,
+            "Past",
+            "todo",
+            now - Duration::hours(1),
+        )
+        .await;
+        insert_reminder_task(
+            &state.pool,
+            user.id,
+            "Far",
+            "todo",
+            now + Duration::days(90),
+        )
+        .await;
+        insert_reminder_task(
+            &state.pool,
+            user.id,
+            "Done",
+            "done",
+            now + Duration::hours(1),
+        )
+        .await;
         // Another user's reminder must never leak through.
-        insert_reminder_task(&state.pool, other.id, "Other", "todo", now + Duration::hours(1)).await;
+        insert_reminder_task(
+            &state.pool,
+            other.id,
+            "Other",
+            "todo",
+            now + Duration::hours(1),
+        )
+        .await;
 
         let res = call(
             &app,
@@ -820,7 +884,9 @@ mod tests {
         let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
             .await
             .unwrap();
-        let token = crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0).unwrap();
+        let token =
+            crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
+                .unwrap();
         let app = router().with_state(state.clone());
 
         // Defaults: push off, email reminders off -> nothing attempted, 400.
@@ -867,7 +933,9 @@ mod tests {
         let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
             .await
             .unwrap();
-        let token = crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0).unwrap();
+        let token =
+            crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
+                .unwrap();
 
         let res = call(&app, "POST", "/api/notifications/test", &token, None).await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND);

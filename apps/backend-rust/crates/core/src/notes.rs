@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 use crate::auth::{self, AuthUser};
+use crate::compat::DateTime;
 use crate::error::ApiError;
 use crate::{db, AppState};
 
@@ -19,7 +20,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/notes", get(list_notes).post(create_note))
         .route("/api/notes/", get(list_notes).post(create_note))
-        .route("/api/notes/{note_id}", axum::routing::patch(update_note).delete(delete_note))
+        .route(
+            "/api/notes/{note_id}",
+            axum::routing::patch(update_note).delete(delete_note),
+        )
 }
 
 #[derive(Deserialize)]
@@ -99,7 +103,7 @@ type NoteRow = (
     bool,
     bool,
     i32,
-    Option<chrono::DateTime<chrono::Utc>>,
+    Option<DateTime>,
 );
 
 fn note_json(row: &NoteRow) -> Value {
@@ -119,7 +123,11 @@ fn note_json(row: &NoteRow) -> Value {
     })
 }
 
-async fn fetch_note(conn: &mut sqlx::PgConnection, note_id: &str, user_id: uuid::Uuid) -> Result<Option<NoteRow>, sqlx::Error> {
+async fn fetch_note(
+    conn: &mut sqlx::PgConnection,
+    note_id: &str,
+    user_id: uuid::Uuid,
+) -> Result<Option<NoteRow>, sqlx::Error> {
     let row = sql_query!(
         "SELECT id, title, content, color, x, y, width, height, minimized, open, sort, updated_at
          FROM notes WHERE id = $1 AND user_id = $2",
@@ -199,7 +207,9 @@ async fn create_note(
     let user = require_user(&state, &headers)?;
 
     if payload.id.is_empty() || payload.id.chars().count() > NOTE_ID_MAX {
-        return Err(ApiError::Unprocessable("id must be at most 64 characters".to_string()));
+        return Err(ApiError::Unprocessable(
+            "id must be at most 64 characters".to_string(),
+        ));
     }
 
     let mut tx = state.pool.begin().await.map_err(db_error)?;
@@ -386,7 +396,13 @@ mod tests {
         Some(AppState::lazy(settings))
     }
 
-    async fn call(app: &Router, method: &str, uri: &str, token: &str, body: Option<Value>) -> axum::response::Response {
+    async fn call(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        token: &str,
+        body: Option<Value>,
+    ) -> axum::response::Response {
         let mut builder = Request::builder()
             .method(method)
             .uri(uri)
@@ -402,7 +418,9 @@ mod tests {
     }
 
     async fn body_json(res: axum::response::Response) -> Value {
-        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     }
 
@@ -415,7 +433,9 @@ mod tests {
         let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
             .await
             .unwrap();
-        let token = crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0).unwrap();
+        let token =
+            crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
+                .unwrap();
         let app = router().with_state(state.clone());
         let note_id = format!("note-{}", uuid::Uuid::new_v4());
 
@@ -439,7 +459,14 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::CONFLICT);
 
-        let res = call(&app, "PATCH", &format!("/api/notes/{note_id}"), &token, Some(json!({"title": "Updated", "x": 12.5}))).await;
+        let res = call(
+            &app,
+            "PATCH",
+            &format!("/api/notes/{note_id}"),
+            &token,
+            Some(json!({"title": "Updated", "x": 12.5})),
+        )
+        .await;
         assert_eq!(res.status(), StatusCode::OK);
         let updated = body_json(res).await;
         assert_eq!(updated["title"], json!("Updated"));
@@ -450,9 +477,23 @@ mod tests {
         let listed = body_json(res).await;
         assert_eq!(listed.as_array().unwrap().len(), 1);
 
-        let res = call(&app, "DELETE", &format!("/api/notes/{note_id}"), &token, None).await;
+        let res = call(
+            &app,
+            "DELETE",
+            &format!("/api/notes/{note_id}"),
+            &token,
+            None,
+        )
+        .await;
         assert_eq!(res.status(), StatusCode::OK);
-        let res = call(&app, "DELETE", &format!("/api/notes/{note_id}"), &token, None).await;
+        let res = call(
+            &app,
+            "DELETE",
+            &format!("/api/notes/{note_id}"),
+            &token,
+            None,
+        )
+        .await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
         sql_query!("DELETE FROM users WHERE id = $1")

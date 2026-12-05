@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use crate::compat::{DateTime, NaiveDate, NaiveTime, Utc};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
@@ -25,7 +25,8 @@ pub const STATUSES: [&str; 5] = ["backlog", "todo", "in_progress", "done", "canc
 
 /// Column projection shared by every task query. `status` is cast to text so it
 /// maps to a `String` instead of a Postgres enum type.
-pub const COLUMNS: &str = "id, user_id, parent_task_id, recurrence_parent_id, board_section_id, board_order, \
+pub const COLUMNS: &str =
+    "id, user_id, parent_task_id, recurrence_parent_id, board_section_id, board_order, \
      title, description, status::text AS status, priority, start_date, due_date, \
      start_time, end_time, is_all_day, estimated_minutes, recurrence_rule, \
      recurrence_end_date, sort_order, is_archived, reminder_enabled, reminder_at, \
@@ -57,15 +58,15 @@ pub struct Task {
     pub is_archived: bool,
     pub reminder_enabled: bool,
     /// When a one-off reminder should fire (UTC), if one is scheduled.
-    pub reminder_at: Option<DateTime<Utc>>,
+    pub reminder_at: Option<DateTime>,
     pub reminder_inapp: bool,
     pub reminder_push: bool,
     pub reminder_email: bool,
     pub list_id: Option<Uuid>,
-    pub deleted_at: Option<DateTime<Utc>>,
-    pub completed_at: Option<DateTime<Utc>>,
-    pub created_at: Option<DateTime<Utc>>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<DateTime>,
+    pub completed_at: Option<DateTime>,
+    pub created_at: Option<DateTime>,
+    pub updated_at: Option<DateTime>,
 }
 
 impl Task {
@@ -168,13 +169,13 @@ pub fn parse_date(value: Option<&str>) -> Option<NaiveDate> {
     if let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
         return Some(date);
     }
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
+    if let Ok(dt) = crate::compat::DateTime::parse_from_rfc3339(raw) {
         return Some(dt.date_naive());
     }
-    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f") {
+    if let Ok(dt) = crate::compat::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f") {
         return Some(dt.date());
     }
-    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S") {
+    if let Ok(dt) = crate::compat::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S") {
         return Some(dt.date());
     }
     None
@@ -187,7 +188,11 @@ pub fn parse_time(value: Option<&str>) -> Option<NaiveTime> {
     if raw.is_empty() {
         return None;
     }
-    let normalized = if raw.len() == 5 { format!("{raw}:00") } else { raw.to_string() };
+    let normalized = if raw.len() == 5 {
+        format!("{raw}:00")
+    } else {
+        raw.to_string()
+    };
     NaiveTime::parse_from_str(&normalized, "%H:%M:%S")
         .or_else(|_| NaiveTime::parse_from_str(raw, "%H:%M"))
         .or_else(|_| NaiveTime::parse_from_str(raw, "%H%M"))
@@ -196,17 +201,17 @@ pub fn parse_time(value: Option<&str>) -> Option<NaiveTime> {
 
 /// Parse an ISO-8601 (RFC3339) reminder timestamp, or a naive local datetime
 /// treated as UTC. Returns `None` on malformed input.
-pub fn parse_datetime(value: &str) -> Option<DateTime<Utc>> {
+pub fn parse_datetime(value: &str) -> Option<DateTime> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(value) {
         return Some(dt.with_timezone(&Utc));
     }
-    if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f") {
+    if let Ok(ndt) = crate::compat::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f") {
         return Some(ndt.and_utc());
     }
-    if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M") {
+    if let Ok(ndt) = crate::compat::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M") {
         return Some(ndt.and_utc());
     }
-    if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S") {
+    if let Ok(ndt) = crate::compat::NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S") {
         return Some(ndt.and_utc());
     }
     None
@@ -256,10 +261,7 @@ pub fn validate_order(
 }
 
 /// Resolve (or lazily create) the user's default list.
-pub async fn default_list_id(
-    conn: &mut PgConnection,
-    user_id: Uuid,
-) -> Result<Uuid, sqlx::Error> {
+pub async fn default_list_id(conn: &mut PgConnection, user_id: Uuid) -> Result<Uuid, sqlx::Error> {
     let existing: Option<Uuid> = sql_query_scalar_infer!(
         "SELECT id FROM lists WHERE user_id = $1 AND name = $2 \
          ORDER BY position, created_at LIMIT 1",

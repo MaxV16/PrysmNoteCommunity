@@ -9,12 +9,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
+use crate::compat::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use axum::extract::{Multipart, State};
 use axum::http::HeaderMap;
 use axum::routing::post;
 use axum::{Json, Router};
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
-use chrono_tz::Tz;
+
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{PgConnection, Row};
@@ -64,8 +64,8 @@ pub struct ImportRow {
     pub priority: i16,
     pub status: String,
     pub is_archived: bool,
-    pub completed_at: Option<DateTime<Utc>>,
-    pub created_at: Option<DateTime<Utc>>,
+    pub completed_at: Option<DateTime>,
+    pub created_at: Option<DateTime>,
     pub tags: Vec<String>,
     pub list_title: Option<String>,
     pub source_key: Option<String>,
@@ -89,7 +89,7 @@ fn decode(bytes: &[u8]) -> String {
 
 /// Parse a free-form date/datetime string into a UTC instant, mirroring the
 /// Python `_parse_dt` fallback chain.
-fn parse_dt(value: &str) -> Option<DateTime<Utc>> {
+fn parse_dt(value: &str) -> Option<DateTime> {
     let v = value.trim();
     if v.is_empty() {
         return None;
@@ -128,10 +128,10 @@ fn parse_dt(value: &str) -> Option<DateTime<Utc>> {
 }
 
 /// Convert a parsed datetime to a local date in `tz` (fallback UTC).
-fn to_local_date(dt: DateTime<Utc>, tz: Option<&str>) -> NaiveDate {
+fn to_local_date(dt: DateTime, tz: Option<&str>) -> NaiveDate {
     if let Some(tz) = tz {
-        if let Ok(parsed) = tz.parse::<Tz>() {
-            return dt.with_timezone(&parsed).date_naive();
+        if let Some(date) = dt.date_in_time_zone(tz) {
+            return date;
         }
     }
     dt.date_naive()
@@ -892,7 +892,7 @@ fn ics_component_to_row(comp: &IcsComponent) -> Option<ImportRow> {
     })
 }
 
-fn parse_ics_datetime_utc(value: &str) -> Option<DateTime<Utc>> {
+fn parse_ics_datetime_utc(value: &str) -> Option<DateTime> {
     let v = value.trim();
     let (body, is_utc) = match v.strip_suffix('Z') {
         Some(b) => (b, true),
@@ -1116,7 +1116,8 @@ pub async fn run_import(
 
     let mut list_cache = ListCache {
         by_name: HashMap::new(),
-        next_position: sql_query_scalar!(i32, 
+        next_position: sql_query_scalar!(
+            i32,
             "SELECT COALESCE(MAX(position), 0) FROM lists WHERE user_id = $1",
         )
         .bind(user_id)
@@ -1572,14 +1573,13 @@ async fn undo_import(
     .map_err(db_error)?
     .rows_affected();
 
-    let deleted_notes =
-        sql_query!("DELETE FROM notes WHERE user_id = $1 AND import_batch_id = $2")
-            .bind(user.user_id)
-            .bind(batch_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(db_error)?
-            .rows_affected();
+    let deleted_notes = sql_query!("DELETE FROM notes WHERE user_id = $1 AND import_batch_id = $2")
+        .bind(user.user_id)
+        .bind(batch_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?
+        .rows_affected();
 
     tx.commit().await.map_err(db_error)?;
 

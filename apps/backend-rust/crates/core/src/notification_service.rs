@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use chrono::{DateTime, NaiveDate, Timelike, Utc};
+use crate::compat::{DateTime, NaiveDate, Utc};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
@@ -32,7 +32,7 @@ struct ScheduledReminder {
     user_id: Uuid,
     title: String,
     due_date: Option<NaiveDate>,
-    reminder_at: DateTime<Utc>,
+    reminder_at: DateTime,
     inapp: bool,
     push: bool,
     email: bool,
@@ -73,12 +73,11 @@ pub(crate) async fn push_to_user(
     body: &str,
     settings: &Settings,
 ) -> Result<(), sqlx::Error> {
-    let rows = sql_query!(
-        "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1",
-    )
-    .bind(user_id)
-    .fetch_all(&mut *conn)
-    .await?;
+    let rows =
+        sql_query!("SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1",)
+            .bind(user_id)
+            .fetch_all(&mut *conn)
+            .await?;
 
     for row in rows {
         let id: Uuid = row.try_get("id")?;
@@ -113,7 +112,7 @@ pub async fn send_due_alerts(
     settings: &Settings,
 ) -> Result<i64, sqlx::Error> {
     let today = Utc::now().date_naive();
-    let tomorrow = today + chrono::Duration::days(1);
+    let tomorrow = today + crate::compat::Duration::days(1);
 
     let rows = sql_query!(
         "SELECT id, user_id, title, due_date FROM tasks \
@@ -189,7 +188,9 @@ pub async fn send_due_alerts(
             prefs_by_user.insert(task.user_id, prefs);
         }
         let (due_alerts, email_reminders, push_enabled) = {
-            let prefs = prefs_by_user.get(&task.user_id).expect("prefs inserted above");
+            let prefs = prefs_by_user
+                .get(&task.user_id)
+                .expect("prefs inserted above");
             (prefs.due_alerts, prefs.email_reminders, prefs.push_enabled)
         };
         if !due_alerts {
@@ -207,14 +208,8 @@ pub async fn send_due_alerts(
         if email_reminders {
             if let Some(Some(email)) = users_by_id.get(&task.user_id) {
                 if !email.is_empty() {
-                    email::send_email(
-                        settings,
-                        email,
-                        &title,
-                        &body,
-                        notification_from(settings),
-                    )
-                    .await;
+                    email::send_email(settings, email, &title, &body, notification_from(settings))
+                        .await;
                     attempted = true;
                 }
             }
@@ -292,10 +287,10 @@ pub async fn send_task_reminders(
     .bind(&task_ids)
     .fetch_all(&mut *conn)
     .await?;
-    let mut last_sent: HashMap<Uuid, DateTime<Utc>> = HashMap::new();
+    let mut last_sent: HashMap<Uuid, DateTime> = HashMap::new();
     for row in &log_rows {
         let task_id: Option<Uuid> = row.try_get("task_id")?;
-        let sent_at: Option<DateTime<Utc>> = row.try_get("sent_at")?;
+        let sent_at: Option<DateTime> = row.try_get("sent_at")?;
         if let (Some(task_id), Some(sent_at)) = (task_id, sent_at) {
             last_sent.insert(task_id, sent_at);
         }
@@ -375,8 +370,14 @@ pub async fn send_task_reminders(
                     // The send result decides whether this reminder is done: a
                     // reminder marked sent after a failed send is a reminder the
                     // user never receives.
-                    if email::send_email(settings, address, &title, &body, notification_from(settings))
-                        .await
+                    if email::send_email(
+                        settings,
+                        address,
+                        &title,
+                        &body,
+                        notification_from(settings),
+                    )
+                    .await
                     {
                         attempted = true;
                     } else {
@@ -386,15 +387,7 @@ pub async fn send_task_reminders(
             }
         }
         if reminder.push && push_enabled {
-            match push_to_user(
-                &mut *conn,
-                reminder.user_id,
-                &title,
-                &body,
-                settings,
-            )
-            .await
-            {
+            match push_to_user(&mut *conn, reminder.user_id, &title, &body, settings).await {
                 Ok(()) => attempted = true,
                 Err(err) => {
                     // One dead push service must not abort the whole pass.
@@ -412,7 +405,13 @@ pub async fn send_task_reminders(
                 );
                 // Record it as sent so the pass stops retrying, and clear the
                 // time so the task is not stuck in a retry loop forever.
-                log_sent(&mut *conn, reminder.user_id, Some(reminder.id), "task_reminder").await?;
+                log_sent(
+                    &mut *conn,
+                    reminder.user_id,
+                    Some(reminder.id),
+                    "task_reminder",
+                )
+                .await?;
                 sql_query!("UPDATE tasks SET reminder_at = NULL, updated_at = now() WHERE id = $1")
                     .bind(reminder.id)
                     .execute(&mut *conn)
@@ -420,13 +419,25 @@ pub async fn send_task_reminders(
                 failed_attempts.insert(reminder.id, failures);
                 continue;
             }
-            log_sent(&mut *conn, reminder.user_id, Some(reminder.id), "task_reminder_failed").await?;
+            log_sent(
+                &mut *conn,
+                reminder.user_id,
+                Some(reminder.id),
+                "task_reminder_failed",
+            )
+            .await?;
             failed_attempts.insert(reminder.id, failures);
             continue;
         }
 
         if attempted {
-            log_sent(&mut *conn, reminder.user_id, Some(reminder.id), "task_reminder").await?;
+            log_sent(
+                &mut *conn,
+                reminder.user_id,
+                Some(reminder.id),
+                "task_reminder",
+            )
+            .await?;
             // When no in-app card is expected, the server has completed every
             // selected channel, so clear the one-off time. With in-app selected
             // it stays until the running client shows the card (deduped by the
@@ -454,17 +465,15 @@ pub async fn task_reminder_background_loop(pool: PgPool, settings: Settings) {
     loop {
         if settings.notifications_enabled {
             match pool.acquire().await {
-                Ok(mut conn) => {
-                    match send_task_reminders(&mut conn, &settings).await {
-                        Ok(count) if count > 0 => {
-                            tracing::info!("task reminders: sent {count} scheduled reminder(s)")
-                        }
-                        Ok(_) => {}
-                        Err(err) => {
-                            tracing::warn!(error = %err, "task reminder pass failed");
-                        }
+                Ok(mut conn) => match send_task_reminders(&mut conn, &settings).await {
+                    Ok(count) if count > 0 => {
+                        tracing::info!("task reminders: sent {count} scheduled reminder(s)")
                     }
-                }
+                    Ok(_) => {}
+                    Err(err) => {
+                        tracing::warn!(error = %err, "task reminder pass failed");
+                    }
+                },
                 Err(err) => {
                     tracing::warn!(error = %err, "task reminder loop could not check out a connection");
                 }
@@ -496,11 +505,10 @@ pub async fn send_daily_digests(
         .filter_map(|row| row.try_get::<Uuid, _>("user_id").ok())
         .collect();
 
-    let target_rows = sql_query!(
-        "SELECT user_id FROM user_notification_prefs WHERE email_digest = true",
-    )
-    .fetch_all(&mut *conn)
-    .await?;
+    let target_rows =
+        sql_query!("SELECT user_id FROM user_notification_prefs WHERE email_digest = true",)
+            .fetch_all(&mut *conn)
+            .await?;
     let target_ids: Vec<Uuid> = target_rows
         .iter()
         .filter_map(|row| row.try_get::<Uuid, _>("user_id").ok())
@@ -561,9 +569,8 @@ pub async fn send_daily_digests(
             .collect::<Vec<_>>()
             .join("\n");
         let subject = format!("Your plan for {}", day.format("%Y-%m-%d"));
-        let body = format!(
-            "Here's what's on your plate today:\n\n{lines}\n\nHave a productive day!"
-        );
+        let body =
+            format!("Here's what's on your plate today:\n\n{lines}\n\nHave a productive day!");
         email::send_email(settings, email, &subject, &body, None).await;
         log_sent(&mut *conn, user_id, None, "digest").await?;
         sent += 1;
@@ -581,11 +588,7 @@ pub async fn send_daily_digests(
 /// that long. The app pool has only six connections, so a held transaction here
 /// starved request handlers. Dedupe still holds because every send writes its
 /// `notification_logs` row immediately.
-pub async fn notification_background_loop(
-    pool: PgPool,
-    settings: Settings,
-    interval: Duration,
-) {
+pub async fn notification_background_loop(pool: PgPool, settings: Settings, interval: Duration) {
     loop {
         if settings.notifications_enabled {
             match pool.acquire().await {
@@ -593,7 +596,13 @@ pub async fn notification_background_loop(
                     if let Err(err) = send_due_alerts(&mut conn, &settings).await {
                         tracing::warn!(error = %err, "notification due-alert pass failed");
                     }
-                    if chrono::Local::now().hour() == settings.digest_hour {
+                    let local_hour = u32::try_from(
+                        jiff::Timestamp::now()
+                            .to_zoned_datetime(jiff::tz::TimeZone::system())
+                            .hour(),
+                    )
+                    .unwrap_or(0);
+                    if local_hour == settings.digest_hour {
                         if let Err(err) = send_daily_digests(&mut conn, &settings, None).await {
                             tracing::warn!(error = %err, "notification digest pass failed");
                         }
@@ -748,15 +757,23 @@ mod tests {
         .unwrap();
 
         let mut tx = pool.begin().await.unwrap();
-        let first = send_daily_digests(&mut *tx, &settings, Some(due_day)).await.unwrap();
+        let first = send_daily_digests(&mut *tx, &settings, Some(due_day))
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         assert!(first >= 1, "at least our digest must be sent");
         assert_eq!(count_digest_logs(&pool, user.id).await, 1);
 
         let mut tx = pool.begin().await.unwrap();
-        send_daily_digests(&mut *tx, &settings, Some(due_day)).await.unwrap();
+        send_daily_digests(&mut *tx, &settings, Some(due_day))
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(count_digest_logs(&pool, user.id).await, 1, "digest dedupe failed");
+        assert_eq!(
+            count_digest_logs(&pool, user.id).await,
+            1,
+            "digest dedupe failed"
+        );
 
         sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)

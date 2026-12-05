@@ -3,6 +3,8 @@
 //! this module covers listing and deletion, which is what the API exposes.
 
 use serde_json::{json, Value};
+
+use crate::compat::DateTime;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -23,7 +25,7 @@ pub async fn list_active(
     Ok(rows
         .iter()
         .map(|row| {
-            let created: Option<chrono::DateTime<chrono::Utc>> = row.get("created_at");
+            let created: Option<DateTime> = row.get("created_at");
             let source: Option<Uuid> = row.get("source_session_id");
             json!({
                 "id": row.get::<Uuid, _>("id").to_string(),
@@ -37,7 +39,11 @@ pub async fn list_active(
 }
 
 /// Delete one memory. Returns true when a row was removed.
-pub async fn delete(conn: &mut PgConnection, user_id: Uuid, memory_id: Uuid) -> Result<bool, sqlx::Error> {
+pub async fn delete(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    memory_id: Uuid,
+) -> Result<bool, sqlx::Error> {
     let result = sql_query!("DELETE FROM ai_memories WHERE user_id = $1 AND id = $2")
         .bind(user_id)
         .bind(memory_id)

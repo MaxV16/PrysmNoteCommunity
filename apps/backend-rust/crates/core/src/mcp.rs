@@ -15,13 +15,13 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::OnceLock;
 
+use crate::compat::NaiveDate;
 use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use axum::Router;
-use chrono::NaiveDate;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use sqlx::{PgPool, Row};
@@ -226,7 +226,10 @@ fn auth_challenge(state: &AppState, status: StatusCode, message: &str) -> Respon
         .header(header::CONTENT_TYPE, "application/json")
         .header(
             header::WWW_AUTHENTICATE,
-            format!("Bearer resource_metadata=\"{}\"", protected_resource_url(state)),
+            format!(
+                "Bearer resource_metadata=\"{}\"",
+                protected_resource_url(state)
+            ),
         )
         .body(Body::from(body))
         .unwrap()
@@ -330,7 +333,10 @@ async fn handle_message(state: &AppState, user_id: Uuid, msg: &Value) -> Option<
             if name.is_empty() {
                 rpc_err(&id, -32602, "Invalid params: name is required")
             } else {
-                let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                let args = params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
                 match call_tool(state, user_id, name, &args).await {
                     Ok(v) => {
                         // MCP mutations bypass the HTTP event middleware, so
@@ -954,7 +960,9 @@ async fn begin(
     user_id: Uuid,
 ) -> Result<sqlx::Transaction<'_, sqlx::Postgres>, String> {
     let mut tx = state.pool.begin().await.map_err(db_msg)?;
-    db::set_rls_user(&mut *tx, user_id, "").await.map_err(db_msg)?;
+    db::set_rls_user(&mut *tx, user_id, "")
+        .await
+        .map_err(db_msg)?;
     Ok(tx)
 }
 
@@ -1069,11 +1077,11 @@ mod tests {
         assert_eq!(res.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
         let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
         let body: Value = serde_json::from_slice(&bytes).unwrap();
-        assert!(body["resource"]
-            .as_str()
-            .unwrap()
-            .ends_with("/api/mcp"));
-        assert_eq!(body["scopes_supported"], json!(["tasks", "watchlist", "habits"]));
+        assert!(body["resource"].as_str().unwrap().ends_with("/api/mcp"));
+        assert_eq!(
+            body["scopes_supported"],
+            json!(["tasks", "watchlist", "habits"])
+        );
     }
 
     #[tokio::test]
@@ -1165,8 +1173,7 @@ mod tests {
         assert_eq!(init["result"]["serverInfo"]["name"], SERVER_NAME);
 
         // tools/list
-        let (status, bytes) =
-            post(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await;
+        let (status, bytes) = post(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await;
         assert_eq!(status, StatusCode::OK);
         let list = sse_json(&bytes);
         assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 29);
@@ -1181,10 +1188,8 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         let call = sse_json(&bytes);
         assert_eq!(call["result"]["isError"], false);
-        let payload: Value = serde_json::from_str(
-            call["result"]["content"][0]["text"].as_str().unwrap(),
-        )
-        .unwrap();
+        let payload: Value =
+            serde_json::from_str(call["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(payload["created"], true);
         assert_eq!(payload["task"]["title"], "MCP integration task");
         let task_id = payload["task"]["id"].as_str().unwrap().to_string();

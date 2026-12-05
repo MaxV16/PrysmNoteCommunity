@@ -16,7 +16,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::OnceLock;
 
-use chrono::{DateTime, Datelike, TimeZone, Utc};
+use crate::compat::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
@@ -123,7 +123,10 @@ pub struct Usage {
 /// Extract `{input, output, cached_input}` from an OpenAI-style response.
 pub fn parse_usage(response: &Value) -> Usage {
     let usage = response.get("usage").cloned().unwrap_or(Value::Null);
-    let prompt = usage.get("prompt_tokens").and_then(Value::as_i64).unwrap_or(0);
+    let prompt = usage
+        .get("prompt_tokens")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     let completion = usage
         .get("completion_tokens")
         .and_then(Value::as_i64)
@@ -141,11 +144,14 @@ pub fn parse_usage(response: &Value) -> Usage {
 }
 
 /// First instant of the current UTC calendar month.
-fn current_month() -> DateTime<Utc> {
+fn current_month() -> DateTime {
     let now = Utc::now();
-    Utc.with_ymd_and_hms(now.year(), now.month(), 1, 0, 0, 0)
-        .single()
-        .unwrap_or(now)
+    let date = now.date_naive();
+    crate::compat::NaiveDate::from_ymd_opt(date.year(), date.month(), 1)
+        .expect("the first of a month is always valid")
+        .and_hms_opt(0, 0, 0)
+        .expect("midnight is always valid")
+        .and_utc()
 }
 
 /// Append a usage row for a provider call.

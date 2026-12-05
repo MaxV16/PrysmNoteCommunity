@@ -15,12 +15,12 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+use crate::compat::{Duration as ChronoDuration, Utc};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
-use chrono::{Duration as ChronoDuration, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{PgPool, Row};
@@ -260,10 +260,12 @@ pub async fn run_rollup(
         .await?;
     }
 
-    sql_query!("DELETE FROM analytics_events WHERE created_at < now() - make_interval(days => $1::int)")
-        .bind(retention_days as i32)
-        .execute(pool)
-        .await?;
+    sql_query!(
+        "DELETE FROM analytics_events WHERE created_at < now() - make_interval(days => $1::int)"
+    )
+    .bind(retention_days as i32)
+    .execute(pool)
+    .await?;
     sql_query!(
         "DELETE FROM analytics_events WHERE user_id IS NULL AND created_at < now() - make_interval(days => $1::int)",
     )
@@ -340,14 +342,21 @@ async fn track(
         body.properties
     };
     if !properties.is_object()
-        || serde_json::to_vec(&properties).map(|b| b.len()).unwrap_or(usize::MAX) > MAX_PROPERTIES_BYTES
+        || serde_json::to_vec(&properties)
+            .map(|b| b.len())
+            .unwrap_or(usize::MAX)
+            > MAX_PROPERTIES_BYTES
     {
         return Err(ApiError::Unprocessable(format!(
             "properties must be a JSON object of at most {MAX_PROPERTIES_BYTES} bytes"
         )));
     }
 
-    if track_limiter().count(&user.user_id.to_string(), TRACK_WINDOW).await > TRACK_LIMIT {
+    if track_limiter()
+        .count(&user.user_id.to_string(), TRACK_WINDOW)
+        .await
+        > TRACK_LIMIT
+    {
         return Ok(too_many_events());
     }
 
@@ -370,10 +379,20 @@ mod tests {
         assert!(!enqueue_event(None, "   ", None, None));
         let long = "a".repeat(MAX_EVENT_LENGTH + 1);
         assert!(!enqueue_event(None, &long, None, None));
-        assert!(!enqueue_event(None, "valid_name", Some(&json!("not-an-object")), None));
+        assert!(!enqueue_event(
+            None,
+            "valid_name",
+            Some(&json!("not-an-object")),
+            None
+        ));
         let big = json!({ "payload": "x".repeat(MAX_PROPERTIES_BYTES + 1) });
         assert!(!enqueue_event(None, "valid_name", Some(&big), None));
-        assert!(enqueue_event(None, "valid_name", Some(&json!({ "a": 1 })), Some("sess")));
+        assert!(enqueue_event(
+            None,
+            "valid_name",
+            Some(&json!({ "a": 1 })),
+            Some("sess")
+        ));
     }
 
     async fn live_state() -> Option<AppState> {
@@ -421,18 +440,24 @@ mod tests {
             .expect("create user");
         let event = format!("rust_flush_{}", Uuid::new_v4().simple());
 
-        assert!(enqueue_event(Some(&user.id.to_string()), &event, Some(&json!({ "n": 1 })), None));
+        assert!(enqueue_event(
+            Some(&user.id.to_string()),
+            &event,
+            Some(&json!({ "n": 1 })),
+            None
+        ));
         let mut flushed = 0usize;
         for _ in 0..3 {
             flushed += flush_pending(&state.pool).await.expect("flush");
         }
         assert!(flushed >= 1);
 
-        let count: i64 = sql_query_scalar_infer!("SELECT COUNT(*) FROM analytics_events WHERE event = $1")
-            .bind(&event)
-            .fetch_one(&state.pool)
-            .await
-            .expect("count");
+        let count: i64 =
+            sql_query_scalar_infer!("SELECT COUNT(*) FROM analytics_events WHERE event = $1")
+                .bind(&event)
+                .fetch_one(&state.pool)
+                .await
+                .expect("count");
         assert_eq!(count, 1);
 
         sql_query!("DELETE FROM analytics_events WHERE event = $1")

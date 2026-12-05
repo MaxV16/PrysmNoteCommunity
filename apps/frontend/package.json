@@ -4,8 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
-    "build:analyze": "ANALYZE=true next build",
+    "build": "next build && node scripts/csp-hashes.mjs",
+    "build:analyze": "ANALYZE=true next build && node scripts/csp-hashes.mjs",
     "start": "next start -p 3000",
     "lint": "eslint . --ext .ts,.tsx --max-warnings 0",
     "test": "vitest run",

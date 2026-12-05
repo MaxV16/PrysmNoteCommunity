@@ -21,9 +21,10 @@ fernet = { version = "0.2", default-features = false, features = ["rustcrypto"] 
 base64 = "0.22"
 thiserror = "1"
 uuid = { version = "1", features = ["v4", "serde"] }
-chrono = { version = "0.4", features = ["serde"] }
+jiff = { version = "1", features = ["serde"] }
+jiff-sqlx = { version = "1", features = ["postgres"] }
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json", "rust_decimal", "derive"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "json", "rust_decimal", "derive"] }
 webauthn-rs-core = "0.6"
 serde_cbor = { package = "serde_cbor_2", version = "0.13" }
 url = { version = "2", features = ["serde"] }
@@ -32,8 +33,6 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 sha2 = "0.10"
 hmac = "0.12"
 csv = "1"
-chrono-tz = "0.10"
-rrule = "0.14"
 redis = { version = "0.27", default-features = false, features = ["tokio-comp", "connection-manager"] }
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-rustls-tls", "builder"] }
 regex = "1"

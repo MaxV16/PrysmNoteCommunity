@@ -5,11 +5,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::compat::{DateTime, NaiveDate, Utc};
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{DateTime, NaiveDate, Utc};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, PgPool, Row};
@@ -88,7 +88,7 @@ struct Item {
     watched_at: Option<NaiveDate>,
     upcoming_json: Option<Value>,
     providers_json: Option<Value>,
-    created_at: Option<DateTime<Utc>>,
+    created_at: Option<DateTime>,
 }
 
 impl Item {
@@ -1267,12 +1267,13 @@ mod tests {
         assert!(!changed);
         tx.commit().await.unwrap();
 
-        let stamped: Option<DateTime<Utc>> =
-            sql_query_scalar_infer!("SELECT metadata_fetched_at FROM watchlist_items WHERE id = $1")
-                .bind(id)
-                .fetch_one(&state.pool)
-                .await
-                .unwrap();
+        let stamped: Option<DateTime> = sql_query_scalar_infer!(
+            "SELECT metadata_fetched_at FROM watchlist_items WHERE id = $1"
+        )
+        .bind(id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
         assert!(stamped.is_none(), "synthetic items must not be stamped");
 
         sql_query!("DELETE FROM users WHERE id = $1")

@@ -4,11 +4,11 @@
 //! scopes rows to the caller, so the handlers set `app.user_id`/`app.user_email`
 //! and rely on the policies plus explicit membership checks for authorization.
 
+use crate::compat::DateTime;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
-use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{PgConnection, Row};
@@ -146,7 +146,7 @@ struct TeamRow {
     id: Uuid,
     name: String,
     owner_id: Uuid,
-    created_at: DateTime<Utc>,
+    created_at: DateTime,
 }
 
 struct InviteRow {
@@ -340,11 +340,12 @@ async fn list_teams(
             continue;
         }
         let team_id: Uuid = row.get("team_id");
-        let team_name: Option<String> = sql_query_scalar_infer!("SELECT name FROM teams WHERE id = $1")
-            .bind(team_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(db_error)?;
+        let team_name: Option<String> =
+            sql_query_scalar_infer!("SELECT name FROM teams WHERE id = $1")
+                .bind(team_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_error)?;
         invites.push(json!({
             "token": row.get::<String, _>("token"),
             "team_id": team_id.to_string(),
@@ -790,7 +791,10 @@ async fn share_task(
     let target_user = match req.user_id.as_deref() {
         Some(raw) => {
             let target_id = task::require_uuid(raw)?;
-            if membership_role(&mut *tx, team_id, target_id).await?.is_none() {
+            if membership_role(&mut *tx, team_id, target_id)
+                .await?
+                .is_none()
+            {
                 return Err(ApiError::Unprocessable(
                     "That person is not a member of this team".to_string(),
                 ));

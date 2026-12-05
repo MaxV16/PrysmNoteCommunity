@@ -10,8 +10,8 @@
 //! and habits). EE tools (finance, countdown, quadrant, focus, GitHub, Slack,
 //! workflow, OpenClaw) are registered elsewhere and are out of scope here.
 
+use crate::compat::{Duration, NaiveDate, NaiveTime, Utc};
 use axum::http::HeaderMap;
-use chrono::{Datelike, Duration, NaiveDate, NaiveTime, Utc};
 use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, QueryBuilder, Row};
 use uuid::Uuid;
@@ -78,7 +78,9 @@ pub(crate) async fn execute_tool_calls(
     user_id: Uuid,
     tool_calls: &[Value],
 ) -> Vec<Value> {
-    execute_tool_calls_outcome(state, user_id, tool_calls).await.0
+    execute_tool_calls_outcome(state, user_id, tool_calls)
+        .await
+        .0
 }
 
 /// Outcome-aware variant of [`execute_tool_calls`]. The returned bool is true
@@ -398,7 +400,9 @@ async fn begin(
     user_id: Uuid,
 ) -> Result<sqlx::Transaction<'_, sqlx::Postgres>, ApiError> {
     let mut tx = state.pool.begin().await.map_err(db_err)?;
-    db::set_rls_user(&mut *tx, user_id, "").await.map_err(db_err)?;
+    db::set_rls_user(&mut *tx, user_id, "")
+        .await
+        .map_err(db_err)?;
     Ok(tx)
 }
 
@@ -411,7 +415,8 @@ async fn peek_task_title(state: &AppState, user_id: Uuid, raw: &Value) -> Option
     let mut tx = state.pool.begin().await.ok()?;
     db::set_rls_user(&mut tx, user_id, "").await.ok()?;
     let id = resolve_task_id(&mut tx, user_id, raw).await.ok()??;
-    let title = sql_query_scalar!(String, 
+    let title = sql_query_scalar!(
+        String,
         "SELECT title FROM tasks WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL",
     )
     .bind(id)
@@ -446,7 +451,7 @@ fn parse_date_arg(value: Option<&str>) -> Option<NaiveDate> {
     // silently failed to parse and left the task untouched. Resolve the common
     // human phrases here, server side, so the outcome never depends on the
     // model counting days.
-    parse_relative_date(raw, chrono::Utc::now().date_naive())
+    parse_relative_date(raw, crate::compat::Utc::now().date_naive())
 }
 
 /// Normalise a `date_from`/`date_to` pair. A single bound means that one day
@@ -494,20 +499,20 @@ fn parse_relative_date(raw: &str, today: NaiveDate) -> Option<NaiveDate> {
         .unwrap_or(&s)
         .trim();
     let target = match word {
-        "monday" | "mon" => chrono::Weekday::Mon,
-        "tuesday" | "tue" | "tues" => chrono::Weekday::Tue,
-        "wednesday" | "wed" => chrono::Weekday::Wed,
-        "thursday" | "thu" | "thur" | "thurs" => chrono::Weekday::Thu,
-        "friday" | "fri" => chrono::Weekday::Fri,
-        "saturday" | "sat" => chrono::Weekday::Sat,
-        "sunday" | "sun" => chrono::Weekday::Sun,
+        "monday" | "mon" => crate::compat::Weekday::Mon,
+        "tuesday" | "tue" | "tues" => crate::compat::Weekday::Tue,
+        "wednesday" | "wed" => crate::compat::Weekday::Wed,
+        "thursday" | "thu" | "thur" | "thurs" => crate::compat::Weekday::Thu,
+        "friday" | "fri" => crate::compat::Weekday::Fri,
+        "saturday" | "sat" => crate::compat::Weekday::Sat,
+        "sunday" | "sun" => crate::compat::Weekday::Sun,
         _ => return None,
     };
     // Upcoming occurrence, today included: "push it to Friday" on a Monday is
     // this week's Friday. A negative distance means the day already passed, so
     // take the next one.
-    let mut delta = (target.num_days_from_monday() as i64)
-        - (today.weekday().num_days_from_monday() as i64);
+    let mut delta =
+        (target.num_days_from_monday() as i64) - (today.weekday().num_days_from_monday() as i64);
     if delta < 0 {
         delta += 7;
     }
@@ -545,8 +550,14 @@ fn parse_time_arg(value: Option<&str>) -> Option<NaiveTime> {
     let re = regex::Regex::new(r"^(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?(am|pm)?$").ok()?;
     let caps = re.captures(&compact)?;
     let mut hour: u32 = caps.get(1)?.as_str().parse().ok()?;
-    let minute: u32 = caps.get(2).map(|m| m.as_str().parse().ok()).unwrap_or(Some(0))?;
-    let second: u32 = caps.get(3).map(|m| m.as_str().parse().ok()).unwrap_or(Some(0))?;
+    let minute: u32 = caps
+        .get(2)
+        .map(|m| m.as_str().parse().ok())
+        .unwrap_or(Some(0))?;
+    let second: u32 = caps
+        .get(3)
+        .map(|m| m.as_str().parse().ok())
+        .unwrap_or(Some(0))?;
     let ampm = caps.get(4).map(|m| m.as_str());
     if hour > 23 || minute > 59 || second > 59 {
         return None;
@@ -639,7 +650,8 @@ async fn resolve_task_id(
     // Partial title ("dentist" for "Dentist appointment"): newest title match
     // beats a fuzzy description match, which is how "delete dentist" used to
     // delete an unrelated older row.
-    let partial = sql_query_scalar!(Uuid, 
+    let partial = sql_query_scalar!(
+        Uuid,
         "SELECT id FROM tasks WHERE user_id = $1 AND deleted_at IS NULL \
          AND parent_task_id IS NULL AND title ILIKE $2 \
          ORDER BY created_at DESC LIMIT 1",
@@ -998,7 +1010,12 @@ async fn tool_search_tasks(state: &AppState, user_id: Uuid, args: &Value) -> Too
         .collect();
     let mut fields = Map::new();
     fields.insert("found".to_string(), json!(found.len()));
-    ok1(bounded_list_payload(fields, "tasks", found, TOOL_LIST_BUDGET))
+    ok1(bounded_list_payload(
+        fields,
+        "tasks",
+        found,
+        TOOL_LIST_BUDGET,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1119,7 +1136,9 @@ fn build_create_request(
     forced_priority: Option<i64>,
     resolved_list: Option<Uuid>,
 ) -> tasks::CreateTaskRequest {
-    let priority = forced_priority.or_else(|| arg_i64(args, "priority")).unwrap_or(2);
+    let priority = forced_priority
+        .or_else(|| arg_i64(args, "priority"))
+        .unwrap_or(2);
     // "make it last 10 days" is ONE task spanning a period, not ten tasks. The
     // model used to emit a task per day because the schema had no way to say a
     // duration, so accept it explicitly and derive the end date here.
@@ -1131,9 +1150,9 @@ fn build_create_request(
     if let Some(days) = arg_i64(args, "duration_days").filter(|d| *d >= 1) {
         let from = parse_date_arg(start_date.as_deref())
             .or_else(|| parse_date_arg(due_date.as_deref()))
-            .unwrap_or_else(|| chrono::Utc::now().date_naive());
+            .unwrap_or_else(|| crate::compat::Utc::now().date_naive());
         let span = (days - 1).min(3650);
-        let end = from + chrono::Duration::days(span);
+        let end = from + crate::compat::Duration::days(span);
         start_date = Some(from.format("%Y-%m-%d").to_string());
         due_date = Some(end.format("%Y-%m-%d").to_string());
     }
@@ -1257,7 +1276,10 @@ async fn tool_create_task(state: &AppState, user_id: Uuid, args: &Value) -> Tool
     let ts = parse_date_arg(created.get("start_date").and_then(|v| v.as_str()));
     let te = parse_date_arg(created.get("due_date").and_then(|v| v.as_str()));
     let new_prio = task::normalize_priority(Some(
-        created.get("priority").and_then(|v| v.as_i64()).unwrap_or(2),
+        created
+            .get("priority")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(2),
     ));
 
     let mut created_payload = json!({
@@ -1274,8 +1296,7 @@ async fn tool_create_task(state: &AppState, user_id: Uuid, args: &Value) -> Tool
     // arithmetic. Counting the start day is the server's job.
     if let (Some(start), Some(end)) = (ts, te) {
         let days = (end - start).num_days() + 1;
-        created_payload["task"]["span"] =
-            json!(format!("{} to {} ({days} days)", start, end));
+        created_payload["task"]["span"] = json!(format!("{} to {} ({days} days)", start, end));
         created_payload["task"]["end_date_note"] =
             json!("due_date is the LAST day, inclusive; quote the span verbatim");
     }
@@ -1396,7 +1417,10 @@ async fn tool_update_task(state: &AppState, user_id: Uuid, args: &Value) -> Tool
             }
             "status" => {
                 let status = value.as_str().unwrap_or("");
-                if matches!(status, "backlog" | "todo" | "in_progress" | "done" | "cancelled") {
+                if matches!(
+                    status,
+                    "backlog" | "todo" | "in_progress" | "done" | "cancelled"
+                ) {
                     t.status = status.to_string();
                     applied.push(key.clone());
                 } else {
@@ -1506,7 +1530,8 @@ async fn tool_update_task(state: &AppState, user_id: Uuid, args: &Value) -> Tool
                         })));
                         continue;
                     };
-                    let owned = sql_query_scalar!(i32, 
+                    let owned = sql_query_scalar!(
+                        i32,
                         "SELECT 1 FROM lists WHERE id = $1 AND user_id = $2",
                     )
                     .bind(list_uuid)
@@ -1706,7 +1731,9 @@ async fn tool_batch_delete_tasks(state: &AppState, user_id: Uuid, args: &Value) 
         rows.iter().map(|r| r.get::<Uuid, _>("id")).collect()
     };
     if !owned.is_empty() {
-        soft_delete_ids(&mut *tx, user_id, &owned).await.map_err(db_err)?;
+        soft_delete_ids(&mut *tx, user_id, &owned)
+            .await
+            .map_err(db_err)?;
     }
     tx.commit().await.map_err(db_err)?;
 
@@ -1783,14 +1810,18 @@ async fn tool_delete_matching_tasks(state: &AppState, user_id: Uuid, args: &Valu
     let deleted = if ids.is_empty() {
         0usize
     } else {
-        soft_delete_ids(&mut *tx, user_id, &ids).await.map_err(db_err)?;
+        soft_delete_ids(&mut *tx, user_id, &ids)
+            .await
+            .map_err(db_err)?;
         ids.len()
     };
     tx.commit().await.map_err(db_err)?;
 
     let mut note = "Tasks were moved to the Trash (restorable for 14 days).".to_string();
     if (ids.len() as i64) >= TOOL_SEARCH_MAX {
-        note.push_str(" More matches may remain: call delete_matching_tasks again with the same scope.");
+        note.push_str(
+            " More matches may remain: call delete_matching_tasks again with the same scope.",
+        );
     }
     let titles: Vec<Value> = targets
         .iter()
@@ -1890,7 +1921,8 @@ async fn tool_link_tasks(state: &AppState, user_id: Uuid, args: &Value) -> ToolR
     let source_raw = args.get("source_id").cloned().unwrap_or(Value::Null);
     let target_raw = args.get("target_id").cloned().unwrap_or(Value::Null);
     let link_type = arg_str(args, "link_type").unwrap_or("related").to_string();
-    let (Some(source_id), Some(target_id)) = (safe_uuid(&source_raw), safe_uuid(&target_raw)) else {
+    let (Some(source_id), Some(target_id)) = (safe_uuid(&source_raw), safe_uuid(&target_raw))
+    else {
         return ok_obj(json!({ "error": "One or both tasks not found" }));
     };
     let mut tx = begin(state, user_id).await?;
@@ -2039,7 +2071,10 @@ async fn tool_detect_conflicts(state: &AppState, user_id: Uuid, args: &Value) ->
                 format!("Existing task has higher priority ({ct_tier}) than new task ({new_tier})"),
             )
         } else if ct_tier == new_tier {
-            ("conflict_warning", "Same priority - user should decide".to_string())
+            (
+                "conflict_warning",
+                "Same priority - user should decide".to_string(),
+            )
         } else {
             (
                 "suggest_reschedule",
@@ -2187,7 +2222,12 @@ async fn tool_list_tasks_by_date_range(
     fields.insert("date_from".to_string(), json!(date_from.to_string()));
     fields.insert("date_to".to_string(), json!(date_to.to_string()));
     fields.insert("count".to_string(), json!(tasks.len()));
-    ok1(bounded_list_payload(fields, "tasks", tasks, TOOL_LIST_BUDGET))
+    ok1(bounded_list_payload(
+        fields,
+        "tasks",
+        tasks,
+        TOOL_LIST_BUDGET,
+    ))
 }
 
 async fn tool_suggest_best_time(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
@@ -2195,9 +2235,7 @@ async fn tool_suggest_best_time(state: &AppState, user_id: Uuid, args: &Value) -
     let duration_hours = args.get("duration_hours").cloned().unwrap_or(json!(1));
     let min_priority = arg_i64(args, "min_priority_to_consider").unwrap_or(2);
 
-    let allowed: Vec<i16> = (1i16..=3)
-        .filter(|p| (*p as i64) <= min_priority)
-        .collect();
+    let allowed: Vec<i16> = (1i16..=3).filter(|p| (*p as i64) <= min_priority).collect();
     let mut tx = begin(state, user_id).await?;
     let rows = sql_query!(
         "SELECT priority FROM tasks WHERE user_id = $1 AND deleted_at IS NULL \
@@ -2233,11 +2271,7 @@ async fn tool_suggest_best_time(state: &AppState, user_id: Uuid, args: &Value) -
     }))
 }
 
-async fn tool_get_upcoming_deadlines(
-    state: &AppState,
-    user_id: Uuid,
-    args: &Value,
-) -> ToolResult {
+async fn tool_get_upcoming_deadlines(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
     let days_ahead = arg_i64(args, "days_ahead").unwrap_or(7);
     let today = Utc::now().date_naive();
     let end = today + Duration::days(days_ahead);
@@ -2286,7 +2320,8 @@ async fn tool_batch_create_tasks(state: &AppState, user_id: Uuid, args: &Value) 
     // A duration ("make it last 10 days") was once turned into ten tasks, one
     // per day. Three or more entries sharing a title is that pattern, never an
     // intended batch, so keep the first and report the collapse.
-    let mut title_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut title_counts: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
     for item in &batch {
         let t = item
             .get("title")
@@ -2346,7 +2381,10 @@ async fn tool_add_event(state: &AppState, user_id: Uuid, args: &Value) -> ToolRe
     let ts = parse_date_arg(created.get("start_date").and_then(|v| v.as_str()));
     let te = parse_date_arg(created.get("due_date").and_then(|v| v.as_str()));
     let new_prio = task::normalize_priority(Some(
-        created.get("priority").and_then(|v| v.as_i64()).unwrap_or(2),
+        created
+            .get("priority")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(2),
     ));
 
     let mut payload = json!({
@@ -2404,11 +2442,7 @@ async fn tool_add_event(state: &AppState, user_id: Uuid, args: &Value) -> ToolRe
     ok_obj(payload)
 }
 
-async fn tool_cancel_task_by_keywords(
-    state: &AppState,
-    user_id: Uuid,
-    args: &Value,
-) -> ToolResult {
+async fn tool_cancel_task_by_keywords(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
     let query = arg_str(args, "query").unwrap_or("").trim().to_string();
     let date_arg = parse_date_arg(arg_str(args, "date"));
     let mut cancelled: Vec<Value> = Vec::new();
@@ -2507,12 +2541,13 @@ async fn tool_create_subtask(state: &AppState, user_id: Uuid, args: &Value) -> T
         tx.rollback().await.ok();
         return ok_obj(json!({ "error": "Task not found" }));
     };
-    let sort_order: i32 =
-        sql_query_scalar_infer!("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM tasks WHERE parent_task_id = $1")
-            .bind(parent.id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db_err)?;
+    let sort_order: i32 = sql_query_scalar_infer!(
+        "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM tasks WHERE parent_task_id = $1"
+    )
+    .bind(parent.id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db_err)?;
     let row = sql_query!(
         "INSERT INTO tasks (user_id, parent_task_id, title, description, status, priority, sort_order) \
          VALUES ($1, $2, $3, $4, 'todo'::task_status, $5, $6) RETURNING id",
@@ -2598,7 +2633,10 @@ async fn tool_update_subtask(state: &AppState, user_id: Uuid, args: &Value) -> T
             }
             "status" => {
                 let status = value.as_str().unwrap_or("");
-                if matches!(status, "backlog" | "todo" | "in_progress" | "done" | "cancelled") {
+                if matches!(
+                    status,
+                    "backlog" | "todo" | "in_progress" | "done" | "cancelled"
+                ) {
                     child.status = status.to_string();
                     applied.push(key.clone());
                 } else {
@@ -2629,7 +2667,9 @@ async fn tool_update_subtask(state: &AppState, user_id: Uuid, args: &Value) -> T
     }
 
     let completed = fields.get("status").and_then(|v| v.as_str()) == Some("done");
-    tasks::persist_task(&mut *tx, &child).await.map_err(db_err)?;
+    tasks::persist_task(&mut *tx, &child)
+        .await
+        .map_err(db_err)?;
     if completed {
         sql_query!("UPDATE tasks SET completed_at = now() WHERE id = $1 AND user_id = $2")
             .bind(child.id)
@@ -3048,11 +3088,12 @@ async fn tool_create_list(state: &AppState, user_id: Uuid, args: &Value) -> Tool
         tx.rollback().await.ok();
         return ok_obj(json!({ "error": "List limit reached (200)" }));
     }
-    let max_pos: Option<i32> = sql_query_scalar_infer!("SELECT MAX(position) FROM lists WHERE user_id = $1")
-        .bind(user_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db_err)?;
+    let max_pos: Option<i32> =
+        sql_query_scalar_infer!("SELECT MAX(position) FROM lists WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_err)?;
     let row = sql_query!(
         "INSERT INTO lists (user_id, name, position) VALUES ($1, $2, $3) RETURNING id, name",
     )
@@ -3152,7 +3193,9 @@ async fn tool_delete_list(state: &AppState, user_id: Uuid, args: &Value) -> Tool
         tx.rollback().await.ok();
         return ok_obj(json!({ "error": "The default 'My Tasks' list cannot be deleted." }));
     }
-    let default_id = task::default_list_id(&mut *tx, user_id).await.map_err(db_err)?;
+    let default_id = task::default_list_id(&mut *tx, user_id)
+        .await
+        .map_err(db_err)?;
     sql_query!("UPDATE tasks SET list_id = $1 WHERE list_id = $2 AND user_id = $3")
         .bind(default_id)
         .bind(list_id)
@@ -3434,12 +3477,27 @@ mod tests {
 
     #[test]
     fn parse_time_arg_accepts_convenience_forms() {
-        assert_eq!(parse_time_arg(Some("14:00")), NaiveTime::from_hms_opt(14, 0, 0));
-        assert_eq!(parse_time_arg(Some("14:00:30")), NaiveTime::from_hms_opt(14, 0, 30));
-        assert_eq!(parse_time_arg(Some("2pm")), NaiveTime::from_hms_opt(14, 0, 0));
+        assert_eq!(
+            parse_time_arg(Some("14:00")),
+            NaiveTime::from_hms_opt(14, 0, 0)
+        );
+        assert_eq!(
+            parse_time_arg(Some("14:00:30")),
+            NaiveTime::from_hms_opt(14, 0, 30)
+        );
+        assert_eq!(
+            parse_time_arg(Some("2pm")),
+            NaiveTime::from_hms_opt(14, 0, 0)
+        );
         assert_eq!(parse_time_arg(Some("9")), NaiveTime::from_hms_opt(9, 0, 0));
-        assert_eq!(parse_time_arg(Some("12am")), NaiveTime::from_hms_opt(0, 0, 0));
-        assert_eq!(parse_time_arg(Some("12pm")), NaiveTime::from_hms_opt(12, 0, 0));
+        assert_eq!(
+            parse_time_arg(Some("12am")),
+            NaiveTime::from_hms_opt(0, 0, 0)
+        );
+        assert_eq!(
+            parse_time_arg(Some("12pm")),
+            NaiveTime::from_hms_opt(12, 0, 0)
+        );
         assert_eq!(parse_time_arg(Some("7:5")), None);
         assert_eq!(parse_time_arg(Some("24:00")), None);
         assert_eq!(parse_time_arg(Some("13pm")), None);
@@ -3452,9 +3510,14 @@ mod tests {
         let canonical = "550e8400-e29b-41d4-a716-446655440000";
         let expected = Uuid::parse_str(canonical).unwrap();
         assert_eq!(safe_uuid(&json!(canonical)), Some(expected));
-        assert_eq!(safe_uuid(&json!("550e8400e29b41d4a716446655440000")), Some(expected));
         assert_eq!(
-            safe_uuid(&json!("5 5 0 e 8 4 0 0 - e 2 9 b - 4 1 d 4 - a 7 1 6 - 4 4 6 6 5 5 4 4 0 0 0 0")),
+            safe_uuid(&json!("550e8400e29b41d4a716446655440000")),
+            Some(expected)
+        );
+        assert_eq!(
+            safe_uuid(&json!(
+                "5 5 0 e 8 4 0 0 - e 2 9 b - 4 1 d 4 - a 7 1 6 - 4 4 6 6 5 5 4 4 0 0 0 0"
+            )),
             Some(expected)
         );
         assert_eq!(safe_uuid(&json!("not-a-uuid")), None);
@@ -3545,7 +3608,11 @@ mod tests {
             ("3 days from now", "2026-10-29"),
         ] {
             let expected = NaiveDate::parse_from_str(expected, "%Y-%m-%d").unwrap();
-            assert_eq!(parse_relative_date(raw, today), Some(expected), "for {raw:?}");
+            assert_eq!(
+                parse_relative_date(raw, today),
+                Some(expected),
+                "for {raw:?}"
+            );
         }
         assert_eq!(parse_relative_date("someday", today), None);
         assert_eq!(parse_relative_date("", today), None);
@@ -3567,8 +3634,14 @@ mod tests {
         let one = NaiveDate::from_ymd_opt(2026, 10, 27).unwrap();
         // Only date_from: the range is that single day, not "no rows" (a NULL
         // comparison used to return an empty list for a one-date request).
-        assert_eq!(normalized_range(&args("2026-10-27", "")), (Some(one), Some(one)));
-        assert_eq!(normalized_range(&args("", "2026-10-27")), (Some(one), Some(one)));
+        assert_eq!(
+            normalized_range(&args("2026-10-27", "")),
+            (Some(one), Some(one))
+        );
+        assert_eq!(
+            normalized_range(&args("", "2026-10-27")),
+            (Some(one), Some(one))
+        );
         let later = NaiveDate::from_ymd_opt(2026, 10, 30).unwrap();
         assert_eq!(
             normalized_range(&args("2026-10-30", "2026-10-27")),
@@ -3583,7 +3656,11 @@ mod tests {
             ("2026-10-17", NaiveDate::from_ymd_opt(2026, 10, 17)),
             ("2026-1-7", NaiveDate::from_ymd_opt(2026, 1, 7)),
         ] {
-            assert_eq!(parse_date_arg(Some(raw)), expected, "unexpected parse for {raw:?}");
+            assert_eq!(
+                parse_date_arg(Some(raw)),
+                expected,
+                "unexpected parse for {raw:?}"
+            );
         }
         assert_eq!(
             parse_date_arg(Some("2024-02-29")),
@@ -3639,7 +3716,11 @@ mod tests {
             "550e8400-e29b-41d4-a716446655440000",
             "550e8400e29b41d4a716446655440000",
         ] {
-            assert_eq!(safe_uuid(&json!(value)), Some(expected), "failed for {value}");
+            assert_eq!(
+                safe_uuid(&json!(value)),
+                Some(expected),
+                "failed for {value}"
+            );
         }
     }
 
@@ -3695,9 +3776,15 @@ mod tests {
         let out = execute_tool_calls(&state, Uuid::new_v4(), &calls).await;
         assert_eq!(out.len(), MAX_TOOL_CALLS_PER_ROUND + 1);
         let last = out.last().unwrap();
-        assert_eq!(last["tool_call_id"], format!("call_{}", MAX_TOOL_CALLS_PER_ROUND - 1));
+        assert_eq!(
+            last["tool_call_id"],
+            format!("call_{}", MAX_TOOL_CALLS_PER_ROUND - 1)
+        );
         let payload: Value = serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
-        assert!(payload["error"].as_str().unwrap().contains("Tool-call cap reached (20)"));
+        assert!(payload["error"]
+            .as_str()
+            .unwrap()
+            .contains("Tool-call cap reached (20)"));
     }
 
     fn live_state() -> Option<AppState> {
@@ -3765,7 +3852,11 @@ mod tests {
         assert_eq!(detail_payload["title"], "AI Rust task");
         assert_eq!(detail_payload["priority"], 1);
 
-        for sql in ["DELETE FROM tasks WHERE user_id = $1", "DELETE FROM lists WHERE user_id = $1", "DELETE FROM users WHERE id = $1"] {
+        for sql in [
+            "DELETE FROM tasks WHERE user_id = $1",
+            "DELETE FROM lists WHERE user_id = $1",
+            "DELETE FROM users WHERE id = $1",
+        ] {
             sql_query!(sql)
                 .bind(user.id)
                 .execute(&state.pool)
@@ -3835,13 +3926,14 @@ mod tests {
         assert_eq!(completed_payload["completed"], true);
         assert_eq!(completed_payload["task_id"], task_id);
 
-        let status: String =
-            sql_query_scalar_infer!("SELECT status::text FROM tasks WHERE id = $1 AND user_id = $2")
-                .bind(Uuid::parse_str(&task_id).unwrap())
-                .bind(user.id)
-                .fetch_one(&state.pool)
-                .await
-                .expect("task status");
+        let status: String = sql_query_scalar_infer!(
+            "SELECT status::text FROM tasks WHERE id = $1 AND user_id = $2"
+        )
+        .bind(Uuid::parse_str(&task_id).unwrap())
+        .bind(user.id)
+        .fetch_one(&state.pool)
+        .await
+        .expect("task status");
         assert_eq!(status, "done");
 
         let deleted = execute_tool_calls(
@@ -3925,13 +4017,14 @@ mod tests {
         .await;
         assert_eq!(first_content(&updated)["updated"], true);
 
-        let moved_list_id: String =
-            sql_query_scalar_infer!("SELECT list_id::text FROM tasks WHERE id = $1 AND user_id = $2")
-                .bind(Uuid::parse_str(&task_id).unwrap())
-                .bind(user.id)
-                .fetch_one(&state.pool)
-                .await
-                .expect("task list id");
+        let moved_list_id: String = sql_query_scalar_infer!(
+            "SELECT list_id::text FROM tasks WHERE id = $1 AND user_id = $2"
+        )
+        .bind(Uuid::parse_str(&task_id).unwrap())
+        .bind(user.id)
+        .fetch_one(&state.pool)
+        .await
+        .expect("task list id");
         assert_eq!(moved_list_id, list_id);
 
         let missing = execute_tool_calls(
@@ -3964,13 +4057,14 @@ mod tests {
         )
         .await;
         assert_eq!(first_content(&top_level)["updated"], true);
-        let status: String =
-            sql_query_scalar_infer!("SELECT status::text FROM tasks WHERE id = $1 AND user_id = $2")
-                .bind(Uuid::parse_str(&task_id).unwrap())
-                .bind(user.id)
-                .fetch_one(&state.pool)
-                .await
-                .expect("task status");
+        let status: String = sql_query_scalar_infer!(
+            "SELECT status::text FROM tasks WHERE id = $1 AND user_id = $2"
+        )
+        .bind(Uuid::parse_str(&task_id).unwrap())
+        .bind(user.id)
+        .fetch_one(&state.pool)
+        .await
+        .expect("task status");
         assert_eq!(status, "done");
 
         // An unknown field must fail loudly instead of being ignored while
@@ -4045,7 +4139,11 @@ mod tests {
         let created = execute_tool_calls(
             &state,
             user.id,
-            &[call("c1", "create_task", json!({ "title": "Subtask parent" }))],
+            &[call(
+                "c1",
+                "create_task",
+                json!({ "title": "Subtask parent" }),
+            )],
         )
         .await;
         let parent_id = first_content(&created)["task"]["id"]
@@ -4226,7 +4324,7 @@ mod tests {
             None,
             None,
         );
-        let tomorrow = (chrono::Utc::now().date_naive() + Duration::days(1))
+        let tomorrow = (crate::compat::Utc::now().date_naive() + Duration::days(1))
             .format("%Y-%m-%d")
             .to_string();
         assert_eq!(req.start_date.as_deref(), Some(tomorrow.as_str()));
@@ -4307,20 +4405,32 @@ mod tests {
         )
         .await;
         let payload = first_content(&created);
-        assert_eq!(payload["created"], true, "create_task must succeed: {payload}");
+        assert_eq!(
+            payload["created"], true,
+            "create_task must succeed: {payload}"
+        );
         let task_id = Uuid::parse_str(payload["task"]["id"].as_str().unwrap()).unwrap();
 
         let (stored_date, stored_time): (Option<NaiveDate>, Option<NaiveTime>) =
-            sql_query_as_infer!("SELECT start_date, start_time FROM tasks WHERE id = $1 AND user_id = $2")
-                .bind(task_id)
-                .bind(user.id)
-                .fetch_one(&state.pool)
-                .await
-                .expect("read back task");
-        assert_eq!(stored_date, NaiveDate::parse_from_str(&tomorrow, "%Y-%m-%d").ok());
+            sql_query_as_infer!(
+                "SELECT start_date, start_time FROM tasks WHERE id = $1 AND user_id = $2"
+            )
+            .bind(task_id)
+            .bind(user.id)
+            .fetch_one(&state.pool)
+            .await
+            .expect("read back task");
+        assert_eq!(
+            stored_date,
+            NaiveDate::parse_from_str(&tomorrow, "%Y-%m-%d").ok()
+        );
         assert_eq!(stored_time, NaiveTime::from_hms_opt(14, 0, 0));
 
-        for sql in ["DELETE FROM tasks WHERE user_id = $1", "DELETE FROM lists WHERE user_id = $1", "DELETE FROM users WHERE id = $1"] {
+        for sql in [
+            "DELETE FROM tasks WHERE user_id = $1",
+            "DELETE FROM lists WHERE user_id = $1",
+            "DELETE FROM users WHERE id = $1",
+        ] {
             sql_query!(sql)
                 .bind(user.id)
                 .execute(&state.pool)
@@ -4353,7 +4463,10 @@ mod tests {
             })],
         )
         .await;
-        assert!(committed, "a successful create_task must report a committed action");
+        assert!(
+            committed,
+            "a successful create_task must report a committed action"
+        );
 
         let event = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
             .await
@@ -4362,7 +4475,11 @@ mod tests {
         assert_eq!(event.user_id, user.id);
         assert_eq!(event.resource, "tasks");
 
-        for sql in ["DELETE FROM tasks WHERE user_id = $1", "DELETE FROM lists WHERE user_id = $1", "DELETE FROM users WHERE id = $1"] {
+        for sql in [
+            "DELETE FROM tasks WHERE user_id = $1",
+            "DELETE FROM lists WHERE user_id = $1",
+            "DELETE FROM users WHERE id = $1",
+        ] {
             sql_query!(sql)
                 .bind(user.id)
                 .execute(&state.pool)
@@ -4398,7 +4515,11 @@ mod tests {
         let payload = first_content(&results);
         assert!(payload.get("error").is_some());
 
-        for sql in ["DELETE FROM tasks WHERE user_id = $1", "DELETE FROM lists WHERE user_id = $1", "DELETE FROM users WHERE id = $1"] {
+        for sql in [
+            "DELETE FROM tasks WHERE user_id = $1",
+            "DELETE FROM lists WHERE user_id = $1",
+            "DELETE FROM users WHERE id = $1",
+        ] {
             sql_query!(sql)
                 .bind(user.id)
                 .execute(&state.pool)
@@ -4427,7 +4548,11 @@ mod tests {
         let created = execute_tool_calls(
             &state,
             user.id,
-            &[call("c1", "create_task", json!({ "title": "Reminder target" }))],
+            &[call(
+                "c1",
+                "create_task",
+                json!({ "title": "Reminder target" }),
+            )],
         )
         .await;
         let task_id = first_content(&created)["task"]["id"]
@@ -4456,7 +4581,11 @@ mod tests {
         let detail = execute_tool_calls(
             &state,
             user.id,
-            &[call("c3", "get_task_details", json!({ "task_id": task_id }))],
+            &[call(
+                "c3",
+                "get_task_details",
+                json!({ "task_id": task_id }),
+            )],
         )
         .await;
         let payload = first_content(&detail);
@@ -4478,12 +4607,20 @@ mod tests {
         let detail = execute_tool_calls(
             &state,
             user.id,
-            &[call("c5", "get_task_details", json!({ "task_id": task_id }))],
+            &[call(
+                "c5",
+                "get_task_details",
+                json!({ "task_id": task_id }),
+            )],
         )
         .await;
         assert_eq!(first_content(&detail)["reminder_at"], Value::Null);
 
-        for sql in ["DELETE FROM tasks WHERE user_id = $1", "DELETE FROM lists WHERE user_id = $1", "DELETE FROM users WHERE id = $1"] {
+        for sql in [
+            "DELETE FROM tasks WHERE user_id = $1",
+            "DELETE FROM lists WHERE user_id = $1",
+            "DELETE FROM users WHERE id = $1",
+        ] {
             sql_query!(sql)
                 .bind(user.id)
                 .execute(&state.pool)

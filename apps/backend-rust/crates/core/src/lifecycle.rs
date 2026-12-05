@@ -25,7 +25,7 @@ use std::pin::Pin;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
+use crate::compat::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -140,14 +140,14 @@ pub enum InactivityAction {
 /// Pure decision function for the inactivity lifecycle. `now` is injected so the
 /// time logic is unit-testable without a database.
 pub fn classify_inactivity(
-    last_active_at: Option<DateTime<Utc>>,
-    warned_at: Option<DateTime<Utc>>,
-    now: DateTime<Utc>,
+    last_active_at: Option<DateTime>,
+    warned_at: Option<DateTime>,
+    now: DateTime,
     warning_days: i64,
     grace_days: i64,
 ) -> InactivityAction {
-    let warning_cutoff = now - chrono::Duration::days(warning_days);
-    let grace_cutoff = now - chrono::Duration::days(grace_days);
+    let warning_cutoff = now - crate::compat::Duration::days(warning_days);
+    let grace_cutoff = now - crate::compat::Duration::days(grace_days);
     match warned_at {
         Some(warned) => match last_active_at {
             // Active at or after the warning: reset the clock.
@@ -196,7 +196,7 @@ pub struct SweepReport {
 pub async fn inactivity_sweep(
     pool: &PgPool,
     settings: &Settings,
-    now: DateTime<Utc>,
+    now: DateTime,
 ) -> Result<SweepReport, sqlx::Error> {
     inactivity_sweep_with(pool, settings, now, WarningDelivery::Real).await
 }
@@ -205,13 +205,13 @@ pub async fn inactivity_sweep(
 pub async fn inactivity_sweep_with(
     pool: &PgPool,
     settings: &Settings,
-    now: DateTime<Utc>,
+    now: DateTime,
     delivery: WarningDelivery,
 ) -> Result<SweepReport, sqlx::Error> {
     let warning_days = settings.inactivity_warning_days();
     let grace_days = settings.inactivity_grace_days();
-    let warning_cutoff = now - chrono::Duration::days(warning_days);
-    let grace_cutoff = now - chrono::Duration::days(grace_days);
+    let warning_cutoff = now - crate::compat::Duration::days(warning_days);
+    let grace_cutoff = now - crate::compat::Duration::days(grace_days);
     let mut report = SweepReport::default();
 
     // 1. Warn users inactive past the warning window who have not been warned.
@@ -340,10 +340,11 @@ pub fn touch_activity(state: &AppState, user_id: Uuid) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+    use crate::compat::TimeZone;
 
-    fn at(days_ago: i64) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 10, 1, 12, 0, 0).unwrap() - chrono::Duration::days(days_ago)
+    fn at(days_ago: i64) -> DateTime {
+        Utc.with_ymd_and_hms(2026, 10, 1, 12, 0, 0).unwrap()
+            - crate::compat::Duration::days(days_ago)
     }
 
     #[test]
@@ -410,7 +411,10 @@ mod tests {
 
     #[test]
     fn email_hash_is_lowercased_and_stable() {
-        assert_eq!(email_hash("  User@Example.com "), email_hash("user@example.com"));
+        assert_eq!(
+            email_hash("  User@Example.com "),
+            email_hash("user@example.com")
+        );
         assert_eq!(email_hash("a@b.com").len(), 64);
     }
 
@@ -433,11 +437,12 @@ mod tests {
             .await
             .unwrap();
 
-        let gone: bool = sql_query_scalar_infer!("SELECT NOT EXISTS(SELECT 1 FROM users WHERE id = $1)")
-            .bind(user.id)
-            .fetch_one(&state.pool)
-            .await
-            .unwrap();
+        let gone: bool =
+            sql_query_scalar_infer!("SELECT NOT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+                .bind(user.id)
+                .fetch_one(&state.pool)
+                .await
+                .unwrap();
         assert!(gone, "user row must be deleted");
 
         let (hash, reason): (String, String) = sql_query_as_infer!(
@@ -491,16 +496,21 @@ mod tests {
             .unwrap();
         sql_query!("UPDATE users SET last_active_at = $2 WHERE id = $1")
             .bind(a.id)
-            .bind(now - chrono::Duration::days(400))
+            .bind(now - crate::compat::Duration::days(400))
             .execute(&state.pool)
             .await
             .unwrap();
 
-        let report = inactivity_sweep_with(&state.pool, &settings, now, WarningDelivery::SimulateSuccess)
-            .await
-            .unwrap();
+        let report = inactivity_sweep_with(
+            &state.pool,
+            &settings,
+            now,
+            WarningDelivery::SimulateSuccess,
+        )
+        .await
+        .unwrap();
         assert!(report.warned >= 1);
-        let warned_at: Option<DateTime<Utc>> =
+        let warned_at: Option<DateTime> =
             sql_query_scalar_infer!("SELECT inactivity_warned_at FROM users WHERE id = $1")
                 .bind(a.id)
                 .fetch_one(&state.pool)
@@ -509,16 +519,21 @@ mod tests {
         assert!(warned_at.is_some(), "A must be marked warned");
 
         // 31 days later, still inactive -> deleted (grace is 30).
-        let report =
-            inactivity_sweep_with(&state.pool, &settings, now + chrono::Duration::days(31), WarningDelivery::SimulateSuccess)
+        let report = inactivity_sweep_with(
+            &state.pool,
+            &settings,
+            now + crate::compat::Duration::days(31),
+            WarningDelivery::SimulateSuccess,
+        )
+        .await
+        .unwrap();
+        assert!(report.deleted >= 1);
+        let gone: bool =
+            sql_query_scalar_infer!("SELECT NOT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+                .bind(a.id)
+                .fetch_one(&state.pool)
                 .await
                 .unwrap();
-        assert!(report.deleted >= 1);
-        let gone: bool = sql_query_scalar_infer!("SELECT NOT EXISTS(SELECT 1 FROM users WHERE id = $1)")
-            .bind(a.id)
-            .fetch_one(&state.pool)
-            .await
-            .unwrap();
         assert!(gone, "A must be deleted after the grace window");
 
         // B: warned 40 days ago but active 5 days ago -> warning cleared, kept.
@@ -530,15 +545,20 @@ mod tests {
             "UPDATE users SET last_active_at = $2, inactivity_warned_at = $3 WHERE id = $1",
         )
         .bind(b.id)
-        .bind(now - chrono::Duration::days(5))
-        .bind(now - chrono::Duration::days(40))
+        .bind(now - crate::compat::Duration::days(5))
+        .bind(now - crate::compat::Duration::days(40))
         .execute(&state.pool)
         .await
         .unwrap();
 
-        let report = inactivity_sweep_with(&state.pool, &settings, now, WarningDelivery::SimulateSuccess)
-            .await
-            .unwrap();
+        let report = inactivity_sweep_with(
+            &state.pool,
+            &settings,
+            now,
+            WarningDelivery::SimulateSuccess,
+        )
+        .await
+        .unwrap();
         assert!(report.cleared >= 1);
         let still_there: bool =
             sql_query_scalar_infer!("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
@@ -547,7 +567,7 @@ mod tests {
                 .await
                 .unwrap();
         assert!(still_there, "active user must never be deleted");
-        let cleared: Option<DateTime<Utc>> =
+        let cleared: Option<DateTime> =
             sql_query_scalar_infer!("SELECT inactivity_warned_at FROM users WHERE id = $1")
                 .bind(b.id)
                 .fetch_one(&state.pool)
@@ -555,7 +575,11 @@ mod tests {
                 .unwrap();
         assert!(cleared.is_none(), "warning must be cleared after activity");
 
-        sql_query!("DELETE FROM users WHERE id = $1").bind(b.id).execute(&state.pool).await.unwrap();
+        sql_query!("DELETE FROM users WHERE id = $1")
+            .bind(b.id)
+            .execute(&state.pool)
+            .await
+            .unwrap();
         sql_query!("DELETE FROM account_deletions WHERE email_hash = $1")
             .bind(email_hash(&a_email))
             .execute(&state.pool)
@@ -584,51 +608,70 @@ mod tests {
             .unwrap();
         sql_query!("UPDATE users SET last_active_at = $2 WHERE id = $1")
             .bind(user.id)
-            .bind(now - chrono::Duration::days(400))
+            .bind(now - crate::compat::Duration::days(400))
             .execute(&state.pool)
             .await
             .unwrap();
 
         // Provider down: no warning is recorded, so no grace clock starts.
-        let report =
-            inactivity_sweep_with(&state.pool, &settings, now, WarningDelivery::SimulateFailure)
-                .await
-                .unwrap();
+        let report = inactivity_sweep_with(
+            &state.pool,
+            &settings,
+            now,
+            WarningDelivery::SimulateFailure,
+        )
+        .await
+        .unwrap();
         assert!(report.warning_failed >= 1);
-        let warned: Option<DateTime<Utc>> =
+        let warned: Option<DateTime> =
             sql_query_scalar_infer!("SELECT inactivity_warned_at FROM users WHERE id = $1")
                 .bind(user.id)
                 .fetch_one(&state.pool)
                 .await
                 .unwrap();
-        assert!(warned.is_none(), "failed delivery must not start the grace clock");
+        assert!(
+            warned.is_none(),
+            "failed delivery must not start the grace clock"
+        );
 
         // Even 90 days later (well past the 30-day grace) the unnotified user
         // is still present, because no warning ever landed.
-        let _ =
-            inactivity_sweep_with(&state.pool, &settings, now + chrono::Duration::days(90), WarningDelivery::SimulateFailure)
+        let _ = inactivity_sweep_with(
+            &state.pool,
+            &settings,
+            now + crate::compat::Duration::days(90),
+            WarningDelivery::SimulateFailure,
+        )
+        .await
+        .unwrap();
+        let still_there: bool =
+            sql_query_scalar_infer!("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+                .bind(user.id)
+                .fetch_one(&state.pool)
                 .await
                 .unwrap();
-        let still_there: bool = sql_query_scalar_infer!("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
-            .bind(user.id)
-            .fetch_one(&state.pool)
-            .await
-            .unwrap();
         assert!(still_there, "an unnotified user must never be deleted");
 
         // A later successful delivery warns and starts the clock.
-        let report =
-            inactivity_sweep_with(&state.pool, &settings, now + chrono::Duration::days(90), WarningDelivery::SimulateSuccess)
-                .await
-                .unwrap();
+        let report = inactivity_sweep_with(
+            &state.pool,
+            &settings,
+            now + crate::compat::Duration::days(90),
+            WarningDelivery::SimulateSuccess,
+        )
+        .await
+        .unwrap();
         assert!(report.warned >= 1);
-        let warned: Option<DateTime<Utc>> =
+        let warned: Option<DateTime> =
             sql_query_scalar_infer!("SELECT inactivity_warned_at FROM users WHERE id = $1")
                 .bind(user.id)
                 .fetch_one(&state.pool)
                 .await
                 .unwrap();
-        assert!(warned.is_some(), "successful delivery must start the grace clock");
+        assert!(
+            warned.is_some(),
+            "successful delivery must start the grace clock"
+        );
 
         sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)

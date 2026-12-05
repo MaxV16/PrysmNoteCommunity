@@ -1,7 +1,7 @@
 //! Short-lived single-use login codes handed to the mobile/desktop apps over a
 //! deep link, byte-compatible with the Python backend's `mobile_oauth` JWTs.
 
-use chrono::{Duration, Utc};
+use crate::compat::{Duration, Utc};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde::Serialize;
 use uuid::Uuid;

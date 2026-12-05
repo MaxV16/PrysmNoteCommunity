@@ -25,6 +25,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use crate::auth::{self, AuthUser};
+use crate::compat::DateTime;
 use crate::db;
 use crate::error::ApiError;
 use crate::AppState;
@@ -102,10 +103,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/vault/notes/{note_id}/append", post(append_note))
         .route("/api/vault/notes/{note_id}/backlinks", get(note_backlinks))
-        .route(
-            "/api/vault/notes/{note_id}/revisions",
-            get(list_revisions),
-        )
+        .route("/api/vault/notes/{note_id}/revisions", get(list_revisions))
         .route(
             "/api/vault/notes/{note_id}/revisions/{revision_id}/restore",
             post(restore_revision),
@@ -116,7 +114,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/vault/tags", get(list_tags))
         .route("/api/vault/stats", get(stats))
         .route("/api/vault/capture", post(capture))
-        .route("/api/vault/templates", get(list_templates).post(create_template))
+        .route(
+            "/api/vault/templates",
+            get(list_templates).post(create_template),
+        )
         .route(
             "/api/vault/templates/{template_id}",
             axum::routing::delete(delete_template),
@@ -269,7 +270,10 @@ fn clean_list(raw: &[String], max: usize, field: &str) -> Result<Vec<String>, Ap
                 "{field} entries must be at most 100 characters"
             )));
         }
-        if !out.iter().any(|existing| existing.eq_ignore_ascii_case(trimmed)) {
+        if !out
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(trimmed))
+        {
             out.push(trimmed.to_string());
         }
     }
@@ -313,7 +317,10 @@ pub fn parse_wikilinks(body: &str) -> Vec<String> {
         if target.is_empty() {
             continue;
         }
-        if out.iter().any(|existing| existing.eq_ignore_ascii_case(target)) {
+        if out
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(target))
+        {
             continue;
         }
         out.push(target.chars().take(MAX_TITLE_CHARS).collect());
@@ -334,8 +341,8 @@ fn note_json(row: &sqlx::postgres::PgRow) -> Value {
         "aliases": aliases,
         "folder": row.try_get::<String, _>("folder").unwrap_or_default(),
         "pinned": row.try_get::<bool, _>("pinned").unwrap_or(false),
-        "created_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at").ok(),
-        "updated_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at").ok(),
+        "created_at": row.try_get::<DateTime, _>("created_at").ok(),
+        "updated_at": row.try_get::<DateTime, _>("updated_at").ok(),
         "snippet": row
             .try_get::<String, _>("body")
             .map(|body| snippet(&body, 220))
@@ -343,8 +350,7 @@ fn note_json(row: &sqlx::postgres::PgRow) -> Value {
     })
 }
 
-const NOTE_COLUMNS: &str =
-    "id, title, body, tags, aliases, folder, pinned, created_at, updated_at";
+const NOTE_COLUMNS: &str = "id, title, body, tags, aliases, folder, pinned, created_at, updated_at";
 
 async fn fetch_note(
     conn: &mut sqlx::PgConnection,
@@ -675,7 +681,10 @@ pub async fn svc_get(state: &AppState, user_id: Uuid, note_id: Uuid) -> Result<V
     db::set_rls_user(&mut *tx, user_id, "")
         .await
         .map_err(db_error)?;
-    let Some(row) = fetch_note(&mut *tx, user_id, note_id).await.map_err(db_error)? else {
+    let Some(row) = fetch_note(&mut *tx, user_id, note_id)
+        .await
+        .map_err(db_error)?
+    else {
         return Err(ApiError::NotFound("Note not found".to_string()));
     };
     let mut payload = note_json(&row);
@@ -798,10 +807,7 @@ pub async fn svc_create(
     db::set_rls_user(&mut *tx, user_id, "")
         .await
         .map_err(db_error)?;
-    let note_id = insert_note(
-        &mut tx, user_id, title, body, tags, aliases, folder, pinned,
-    )
-    .await?;
+    let note_id = insert_note(&mut tx, user_id, title, body, tags, aliases, folder, pinned).await?;
     tx.commit().await.map_err(db_error)?;
 
     spawn_embedding(
@@ -847,7 +853,10 @@ pub async fn svc_update(
     db::set_rls_user(&mut *tx, user_id, "")
         .await
         .map_err(db_error)?;
-    let Some(row) = fetch_note(&mut *tx, user_id, note_id).await.map_err(db_error)? else {
+    let Some(row) = fetch_note(&mut *tx, user_id, note_id)
+        .await
+        .map_err(db_error)?
+    else {
         return Err(ApiError::NotFound("Note not found".to_string()));
     };
     snapshot_revision(&mut tx, user_id, note_id)
@@ -857,7 +866,8 @@ pub async fn svc_update(
     let next_title = title.unwrap_or_else(|| row.try_get("title").unwrap_or_default());
     let next_body = body.unwrap_or_else(|| row.try_get("body").unwrap_or_default());
     let next_tags: Vec<String> = tags.unwrap_or_else(|| row.try_get("tags").unwrap_or_default());
-    let next_aliases: Vec<String> = aliases.unwrap_or_else(|| row.try_get("aliases").unwrap_or_default());
+    let next_aliases: Vec<String> =
+        aliases.unwrap_or_else(|| row.try_get("aliases").unwrap_or_default());
     let next_folder = folder.unwrap_or_else(|| row.try_get("folder").unwrap_or_default());
     let next_pinned = pinned.unwrap_or_else(|| row.try_get("pinned").unwrap_or(false));
 
@@ -907,7 +917,10 @@ pub async fn svc_append(
     db::set_rls_user(&mut *tx, user_id, "")
         .await
         .map_err(db_error)?;
-    let Some(row) = fetch_note(&mut *tx, user_id, note_id).await.map_err(db_error)? else {
+    let Some(row) = fetch_note(&mut *tx, user_id, note_id)
+        .await
+        .map_err(db_error)?
+    else {
         return Err(ApiError::NotFound("Note not found".to_string()));
     };
     snapshot_revision(&mut tx, user_id, note_id)
@@ -919,7 +932,10 @@ pub async fn svc_append(
         next.push_str("\n\n");
     }
     if let Some(heading) = heading.map(str::trim).filter(|value| !value.is_empty()) {
-        next.push_str(&format!("## {}\n\n", heading.chars().take(120).collect::<String>()));
+        next.push_str(&format!(
+            "## {}\n\n",
+            heading.chars().take(120).collect::<String>()
+        ));
     }
     next.push_str(text.trim());
     if next.chars().count() > MAX_BODY_CHARS {
@@ -928,13 +944,15 @@ pub async fn svc_append(
         )));
     }
     let title: String = row.try_get("title").unwrap_or_default();
-    sql_query!("UPDATE vault_notes SET body = $3, updated_at = now() WHERE user_id = $1 AND id = $2")
-        .bind(user_id)
-        .bind(note_id)
-        .bind(&next)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
+    sql_query!(
+        "UPDATE vault_notes SET body = $3, updated_at = now() WHERE user_id = $1 AND id = $2"
+    )
+    .bind(user_id)
+    .bind(note_id)
+    .bind(&next)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_error)?;
     reindex_links(&mut tx, user_id, note_id, &next)
         .await
         .map_err(db_error)?;
@@ -955,7 +973,9 @@ pub async fn svc_delete(state: &AppState, user_id: Uuid, note_id: Uuid) -> Resul
     db::set_rls_user(&mut *tx, user_id, "")
         .await
         .map_err(db_error)?;
-    let exists = fetch_note(&mut *tx, user_id, note_id).await.map_err(db_error)?;
+    let exists = fetch_note(&mut *tx, user_id, note_id)
+        .await
+        .map_err(db_error)?;
     if exists.is_none() {
         return Err(ApiError::NotFound("Note not found".to_string()));
     }
@@ -974,12 +994,14 @@ pub async fn svc_delete(state: &AppState, user_id: Uuid, note_id: Uuid) -> Resul
             .await
             .map_err(db_error)?;
     }
-    sql_query!("UPDATE vault_links SET target_note_id = NULL WHERE user_id = $1 AND target_note_id = $2")
-        .bind(user_id)
-        .bind(note_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
+    sql_query!(
+        "UPDATE vault_links SET target_note_id = NULL WHERE user_id = $1 AND target_note_id = $2"
+    )
+    .bind(user_id)
+    .bind(note_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_error)?;
     sql_query!("DELETE FROM vault_notes WHERE user_id = $1 AND id = $2")
         .bind(user_id)
         .bind(note_id)
@@ -1073,12 +1095,9 @@ async fn semantic_search(
     query: &str,
     limit: i64,
 ) -> Result<Option<Vec<Value>>, ApiError> {
-    let Some(client) = crate::embedding::client_for_user(
-        &state.pool,
-        &state.settings.encryption_key,
-        user_id,
-    )
-    .await
+    let Some(client) =
+        crate::embedding::client_for_user(&state.pool, &state.settings.encryption_key, user_id)
+            .await
     else {
         return Ok(None);
     };
@@ -1161,7 +1180,7 @@ pub async fn svc_backlinks(
             json!({
                 "id": row.try_get::<Uuid, _>("id").map(|v| v.to_string()).unwrap_or_default(),
                 "title": row.try_get::<String, _>("title").unwrap_or_default(),
-                "updated_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at").ok(),
+                "updated_at": row.try_get::<DateTime, _>("updated_at").ok(),
             })
         })
         .collect();
@@ -1182,14 +1201,7 @@ async fn list_notes(
     if let Some(q) = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
         // A query on the list route is a search, so a UI that sends `?q=` gets
         // ranked results instead of a silent full list.
-        let found = svc_search(
-            &state,
-            user.user_id,
-            q,
-            "text",
-            clamp_limit(query.limit),
-        )
-        .await?;
+        let found = svc_search(&state, user.user_id, q, "text", clamp_limit(query.limit)).await?;
         return Ok(Json(json!({
             "notes": found.get("results").cloned().unwrap_or_else(|| json!([])),
             "count": found.get("count").cloned().unwrap_or_else(|| json!(0)),
@@ -1276,7 +1288,14 @@ async fn append_note(
     require_premium(&state, user.user_id).await?;
     let id = parse_id(&note_id, "note_id")?;
     Ok(Json(
-        svc_append(&state, user.user_id, id, &payload.text, payload.heading.as_deref()).await?,
+        svc_append(
+            &state,
+            user.user_id,
+            id,
+            &payload.text,
+            payload.heading.as_deref(),
+        )
+        .await?,
     ))
 }
 
@@ -1391,7 +1410,7 @@ async fn list_revisions(
                 "title": row.try_get::<String, _>("title").unwrap_or_default(),
                 "body": row.try_get::<String, _>("body").unwrap_or_default(),
                 "tags": row.try_get::<Vec<String>, _>("tags").unwrap_or_default(),
-                "created_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at").ok(),
+                "created_at": row.try_get::<DateTime, _>("created_at").ok(),
             })
         })
         .collect();
@@ -1459,10 +1478,7 @@ async fn restore_revision(
     Ok(Json(svc_get(&state, user.user_id, note_id).await?))
 }
 
-async fn graph(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, ApiError> {
+async fn graph(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
     require_premium(&state, user.user_id).await?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
@@ -1570,12 +1586,13 @@ async fn stats(State(state): State<AppState>, headers: HeaderMap) -> Result<Json
             .fetch_one(&mut *tx)
             .await
             .map_err(db_error)?;
-    let chunks: i64 = sql_query_scalar_infer!("SELECT count(*) FROM vault_chunks WHERE user_id = $1")
-        .bind(user.user_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db_error)?;
-    let last_updated: Option<chrono::DateTime<chrono::Utc>> =
+    let chunks: i64 =
+        sql_query_scalar_infer!("SELECT count(*) FROM vault_chunks WHERE user_id = $1")
+            .bind(user.user_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_error)?;
+    let last_updated: Option<DateTime> =
         sql_query_scalar_infer!("SELECT max(updated_at) FROM vault_notes WHERE user_id = $1")
             .bind(user.user_id)
             .fetch_one(&mut *tx)
@@ -1626,7 +1643,7 @@ async fn list_templates(
                 "id": row.try_get::<Uuid, _>("id").map(|v| v.to_string()).unwrap_or_default(),
                 "name": row.try_get::<String, _>("name").unwrap_or_default(),
                 "body": row.try_get::<String, _>("body").unwrap_or_default(),
-                "updated_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at").ok(),
+                "updated_at": row.try_get::<DateTime, _>("updated_at").ok(),
             })
         })
         .collect();
@@ -1646,11 +1663,12 @@ async fn create_template(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let count: i64 = sql_query_scalar_infer!("SELECT count(*) FROM vault_templates WHERE user_id = $1")
-        .bind(user.user_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db_error)?;
+    let count: i64 =
+        sql_query_scalar_infer!("SELECT count(*) FROM vault_templates WHERE user_id = $1")
+            .bind(user.user_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_error)?;
     if count >= MAX_TEMPLATES {
         return Err(ApiError::Conflict(format!(
             "At most {MAX_TEMPLATES} templates are allowed"
@@ -1666,7 +1684,9 @@ async fn create_template(
     .await
     .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
-    Ok(Json(json!({ "id": id.to_string(), "name": name, "body": body })))
+    Ok(Json(
+        json!({ "id": id.to_string(), "name": name, "body": body }),
+    ))
 }
 
 async fn delete_template(
@@ -1729,7 +1749,7 @@ async fn export_bundle(
     Ok(Json(json!({
         "format": "prysm-vault",
         "version": 1,
-        "exported_at": chrono::Utc::now(),
+        "exported_at": crate::compat::Utc::now(),
         "notes": notes,
     })))
 }
@@ -1755,13 +1775,12 @@ async fn import_bundle(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let existing: Vec<String> = sql_query_scalar_infer!(
-        "SELECT lower(title) FROM vault_notes WHERE user_id = $1",
-    )
-    .bind(user.user_id)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(db_error)?;
+    let existing: Vec<String> =
+        sql_query_scalar_infer!("SELECT lower(title) FROM vault_notes WHERE user_id = $1",)
+            .bind(user.user_id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db_error)?;
     let mut seen: std::collections::HashSet<String> = existing.into_iter().collect();
 
     let mut created = 0usize;
@@ -1999,11 +2018,7 @@ fn arg_strings(args: &Value, key: &str) -> Vec<String> {
     }
 }
 
-async fn note_reference(
-    state: &AppState,
-    user_id: Uuid,
-    args: &Value,
-) -> Result<Uuid, ApiError> {
+async fn note_reference(state: &AppState, user_id: Uuid, args: &Value) -> Result<Uuid, ApiError> {
     let reference = arg_str(args, "note_id")
         .filter(|value| !value.trim().is_empty())
         .or_else(|| arg_str(args, "title"))
@@ -2035,13 +2050,15 @@ pub async fn ai_call(
                 .get("limit")
                 .and_then(|value| value.as_i64())
                 .unwrap_or(10);
-            svc_search(state, user_id, query, mode, limit).await.map(|value| {
-                json!({
-                    "mode": value.get("mode"),
-                    "count": value.get("count"),
-                    "results": value.get("results"),
+            svc_search(state, user_id, query, mode, limit)
+                .await
+                .map(|value| {
+                    json!({
+                        "mode": value.get("mode"),
+                        "count": value.get("count"),
+                        "results": value.get("results"),
+                    })
                 })
-            })
         }
         "vault_get_note" => {
             let note_id = note_reference(state, user_id, args).await;
@@ -2064,18 +2081,20 @@ pub async fn ai_call(
             .await
         }
         "vault_update_note" => match note_reference(state, user_id, args).await {
-            Ok(id) => svc_update(
-                state,
-                user_id,
-                id,
-                arg_str(args, "title").map(str::to_string),
-                arg_str(args, "body").map(str::to_string),
-                args.get("tags").map(|_| arg_strings(args, "tags")),
-                args.get("aliases").map(|_| arg_strings(args, "aliases")),
-                None,
-                None,
-            )
-            .await,
+            Ok(id) => {
+                svc_update(
+                    state,
+                    user_id,
+                    id,
+                    arg_str(args, "title").map(str::to_string),
+                    arg_str(args, "body").map(str::to_string),
+                    args.get("tags").map(|_| arg_strings(args, "tags")),
+                    args.get("aliases").map(|_| arg_strings(args, "aliases")),
+                    None,
+                    None,
+                )
+                .await
+            }
             Err(err) => Err(err),
         },
         "vault_append_to_note" => match note_reference(state, user_id, args).await {
@@ -2195,18 +2214,20 @@ pub async fn mcp_call(
             .await
         }
         "vault_update_note" => match note_reference(state, user_id, args).await {
-            Ok(id) => svc_update(
-                state,
-                user_id,
-                id,
-                arg_str(args, "title").map(str::to_string),
-                arg_str(args, "body").map(str::to_string),
-                args.get("tags").map(|_| arg_strings(args, "tags")),
-                args.get("aliases").map(|_| arg_strings(args, "aliases")),
-                None,
-                None,
-            )
-            .await,
+            Ok(id) => {
+                svc_update(
+                    state,
+                    user_id,
+                    id,
+                    arg_str(args, "title").map(str::to_string),
+                    arg_str(args, "body").map(str::to_string),
+                    args.get("tags").map(|_| arg_strings(args, "tags")),
+                    args.get("aliases").map(|_| arg_strings(args, "aliases")),
+                    None,
+                    None,
+                )
+                .await
+            }
             Err(err) => Err(err),
         },
         "vault_append_to_note" => match note_reference(state, user_id, args).await {
@@ -2293,7 +2314,7 @@ pub async fn digest_summary(state: &AppState, user_id: Uuid) -> Result<Value, Ap
         .map(|row| {
             json!({
                 "title": row.try_get::<String, _>("title").unwrap_or_default(),
-                "updated_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at").ok(),
+                "updated_at": row.try_get::<DateTime, _>("updated_at").ok(),
             })
         })
         .collect();
@@ -2347,8 +2368,6 @@ mod tests {
     fn mcp_schema_mirrors_the_agent_tools() {
         let tools = mcp_tools();
         assert!(tools.iter().any(|tool| tool["name"] == "vault_delete_note"));
-        assert!(tools
-            .iter()
-            .all(|tool| tool.get("inputSchema").is_some()));
+        assert!(tools.iter().all(|tool| tool.get("inputSchema").is_some()));
     }
 }

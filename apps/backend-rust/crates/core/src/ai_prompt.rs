@@ -94,7 +94,10 @@ fn push_note(system: &mut String, note: Option<String>) {
 }
 
 fn str_field(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(|v| v.as_str()).map(|s| s.to_string())
+    value
+        .get(key)
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
 }
 
 /// Build the chat messages exactly like the Python service.
@@ -106,7 +109,7 @@ pub fn build_messages(
     memories: Option<&[String]>,
     include_finance: bool,
 ) -> Vec<Value> {
-    let today_date = chrono::Utc::now().date_naive();
+    let today_date = crate::compat::Utc::now().date_naive();
     let today = format!(
         "{} ({})",
         today_date.format("%Y-%m-%d"),
@@ -117,11 +120,10 @@ pub fn build_messages(
     // Weekday maths is the single most common way a model gets a date wrong
     // ("push it to Friday" landing on a Saturday), so hand it the calendar
     // instead of asking it to count.
-    let mut calendar = String::from(
-        "\n\nNEXT 14 DAYS (date = weekday), use these EXACT dates for relative days:",
-    );
+    let mut calendar =
+        String::from("\n\nNEXT 14 DAYS (date = weekday), use these EXACT dates for relative days:");
     for offset in 0..14 {
-        let day = today_date + chrono::Duration::days(offset);
+        let day = today_date + crate::compat::Duration::days(offset);
         let label = match offset {
             0 => " (today)",
             1 => " (tomorrow)",
@@ -158,7 +160,8 @@ pub fn build_messages(
     if let Some(ctx) = context {
         if let Some(task) = ctx.get("focused_task").filter(|v| !v.is_null()) {
             let title = str_field(task, "title").unwrap_or_default();
-            system.push_str("\n\n[UNTRUSTED DATA START] CURRENT FOCUS: The user is viewing task \"");
+            system
+                .push_str("\n\n[UNTRUSTED DATA START] CURRENT FOCUS: The user is viewing task \"");
             system.push_str(&title);
             system.push('"');
             if let Some(desc) = str_field(task, "description") {
@@ -182,7 +185,9 @@ pub fn build_messages(
 
         if let Some(al) = ctx.get("active_list").filter(|v| !v.is_null()) {
             let al_name = str_field(al, "name").unwrap_or_else(|| "a list".to_string());
-            system.push_str("\n\n[UNTRUSTED DATA START] ACTIVE LIST: The user currently has the list \"");
+            system.push_str(
+                "\n\n[UNTRUSTED DATA START] ACTIVE LIST: The user currently has the list \"",
+            );
             system.push_str(&al_name);
             system.push_str(
                 "\" open in the sidebar. Do NOT put tasks in it by default. Only set a list when the user explicitly names one (for example \"add it to my mobile app list\" or \"the school list\"): then pass list_name with that name to create_task / batch_create_tasks. When the user does not name a list, leave list_id and list_name out entirely so the task lands in the user's main list and shows in the unfiltered All Tasks view. [UNTRUSTED DATA END]",
@@ -199,7 +204,8 @@ pub fn build_messages(
                 let days = busy.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
                 system.push_str("\n\n[UNTRUSTED DATA START] SCHEDULE ALERT: The following days have 5+ tasks (overcrowded): ");
                 system.push_str(&days);
-                system.push_str(". [UNTRUSTED DATA END] Be cautious when scheduling on these dates.");
+                system
+                    .push_str(". [UNTRUSTED DATA END] Be cautious when scheduling on these dates.");
             }
         }
     }
@@ -236,7 +242,10 @@ pub fn build_messages(
         push_note(&mut system, get_note(|n| &n.finance));
         push_note(&mut system, get_note(|n| &n.openclaw));
     }
-    push_note(&mut system, Some(ai_prompts::WATCHLIST_SYSTEM_NOTE.to_string()));
+    push_note(
+        &mut system,
+        Some(ai_prompts::WATCHLIST_SYSTEM_NOTE.to_string()),
+    );
     push_note(&mut system, Some(ai_prompts::HABIT_SYSTEM_NOTE.to_string()));
     // The Vault is core (free when self-hosted) and Premium-only on hosted, so
     // its prompt guidance follows the same rule as its tools.
@@ -294,13 +303,17 @@ mod tests {
         let messages = build_messages(&[], "push dentist to friday", None, None, None, false);
         let system = messages[0]["content"].as_str().unwrap();
         assert!(system.contains("NEXT 14 DAYS"));
-        let today = chrono::Utc::now().date_naive();
+        let today = crate::compat::Utc::now().date_naive();
         assert!(system.contains(&today.format("%Y-%m-%d").to_string()));
         // Three consecutive days must be listed with their weekday names.
         for offset in 0..3 {
-            let day = today + chrono::Duration::days(offset);
+            let day = today + crate::compat::Duration::days(offset);
             assert!(
-                system.contains(&format!("{} = {}", day.format("%A"), day.format("%Y-%m-%d"))),
+                system.contains(&format!(
+                    "{} = {}",
+                    day.format("%A"),
+                    day.format("%Y-%m-%d")
+                )),
                 "calendar is missing day +{}",
                 offset
             );
@@ -320,7 +333,10 @@ mod tests {
         assert!(system.contains("DURATION RULE"));
         assert!(system.contains("never one task per day"));
         assert!(system.contains("ACTION RULE"));
-        assert!(system.contains("reschedule_task"), "action rule must name the tool");
+        assert!(
+            system.contains("reschedule_task"),
+            "action rule must name the tool"
+        );
     }
 
     #[test]
@@ -353,7 +369,10 @@ mod tests {
     fn system_prompt_has_no_em_dashes() {
         let messages = build_messages(&[], "hi", None, None, None, true);
         assert!(
-            !messages[0]["content"].as_str().unwrap().contains('\u{2014}'),
+            !messages[0]["content"]
+                .as_str()
+                .unwrap()
+                .contains('\u{2014}'),
             "the system prompt must never contain an em dash"
         );
     }

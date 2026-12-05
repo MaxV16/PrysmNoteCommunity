@@ -12,8 +12,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
-use chrono::{NaiveDate, Utc};
-use rrule::RRuleSet;
+use crate::compat::{NaiveDate, Utc};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
@@ -25,12 +24,9 @@ pub const INITIAL_HORIZON_DAYS: i64 = 90;
 pub const MAX_OCCURRENCES: usize = 104;
 /// Occurrence cap for the lazy view-window expansion.
 pub const MAX_OCCURRENCES_ON_DEMAND: usize = 200;
-/// The rrule iterator takes a `u16` limit.
-const RULE_LIMIT: usize = 65_535;
-
 /// Expand an RRULE into its occurrence dates (Python `expand_recurring_instances`).
 ///
-/// Stops at `max_occurrences`, at `recurrence_end_date` (exclusive tail) and at
+/// Stops at `max_occurrences`, at `recurrence_end_date` (inclusive tail) and at
 /// `horizon_date`; dates before `start_date` are skipped. A malformed rule
 /// yields an empty list (the caller treats that as "nothing to do").
 pub fn expand_recurring_instances(
@@ -44,18 +40,8 @@ pub fn expand_recurring_instances(
     if max_occurrences == 0 {
         return out;
     }
-    let source = format!(
-        "DTSTART:{}T000000Z\nRRULE:{}",
-        start_date.format("%Y%m%d"),
-        recurrence_rule.trim()
-    );
-    let set: RRuleSet = match source.parse() {
-        Ok(set) => set,
-        Err(_) => return out,
-    };
-    let limit = max_occurrences.min(RULE_LIMIT) as u16;
-    for dt in set.all(limit).dates {
-        let date = dt.date_naive();
+    for raw in crate::rrule::expand(start_date.as_jiff(), recurrence_rule, max_occurrences) {
+        let date = NaiveDate::from_jiff(raw);
         if let Some(end) = recurrence_end_date {
             if date > end {
                 break;
@@ -166,7 +152,7 @@ pub async fn expand_task_occurrences(
         }
     };
     let from = start.max(today);
-    let horizon = from + chrono::Duration::days(INITIAL_HORIZON_DAYS);
+    let horizon = from + crate::compat::Duration::days(INITIAL_HORIZON_DAYS);
     let instances = expand_recurring_instances(
         start,
         &rule,
@@ -217,13 +203,8 @@ pub async fn expand_task_occurrences_for_range(
         return Ok(0);
     }
     let budget = MAX_OCCURRENCES_ON_DEMAND.max(((to - start).num_days().max(0) as usize) + 1);
-    let instances = expand_recurring_instances(
-        start,
-        &rule,
-        template.recurrence_end_date,
-        budget,
-        Some(to),
-    );
+    let instances =
+        expand_recurring_instances(start, &rule, template.recurrence_end_date, budget, Some(to));
     let mut candidates: Vec<NaiveDate> = instances
         .into_iter()
         .filter(|d| *d >= from && *d <= to && *d != start)
@@ -287,7 +268,7 @@ pub async fn expand_recurring_tasks(
     cooldown_hours: i64,
 ) -> Result<u32, sqlx::Error> {
     let today = Utc::now().date_naive();
-    let cutoff = Utc::now() - chrono::Duration::hours(cooldown_hours);
+    let cutoff = Utc::now() - crate::compat::Duration::hours(cooldown_hours);
     let sql = format!(
         "SELECT {COLUMNS} FROM tasks WHERE recurrence_rule IS NOT NULL \
          AND status NOT IN ('done'::task_status, 'cancelled'::task_status) \
@@ -361,14 +342,18 @@ mod tests {
     #[test]
     fn daily_rule_expands_within_the_horizon() {
         let start = date(2026, 1, 1);
-        let dates = expand_recurring_instances(
-            start,
-            "FREQ=DAILY",
-            None,
-            10,
-            Some(date(2026, 1, 5)),
+        let dates =
+            expand_recurring_instances(start, "FREQ=DAILY", None, 10, Some(date(2026, 1, 5)));
+        assert_eq!(
+            dates,
+            vec![
+                date(2026, 1, 1),
+                date(2026, 1, 2),
+                date(2026, 1, 3),
+                date(2026, 1, 4),
+                date(2026, 1, 5)
+            ]
         );
-        assert_eq!(dates, vec![date(2026, 1, 1), date(2026, 1, 2), date(2026, 1, 3), date(2026, 1, 4), date(2026, 1, 5)]);
     }
 
     #[test]
@@ -388,7 +373,15 @@ mod tests {
     fn monthly_rule_skips_short_months() {
         let start = date(2026, 1, 31);
         let dates = expand_recurring_instances(start, "FREQ=MONTHLY;BYMONTHDAY=31", None, 4, None);
-        assert_eq!(dates, vec![date(2026, 1, 31), date(2026, 3, 31), date(2026, 5, 31), date(2026, 7, 31)]);
+        assert_eq!(
+            dates,
+            vec![
+                date(2026, 1, 31),
+                date(2026, 3, 31),
+                date(2026, 5, 31),
+                date(2026, 7, 31)
+            ]
+        );
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! so the same clients work against either backend. Email verification and the
 //! Turnstile / risk hooks are not ported yet.
 
+use crate::compat::Utc;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::header::SET_COOKIE;
@@ -12,7 +13,6 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -2327,5 +2327,4 @@ mod tests {
         assert_eq!(json["authenticated"], false);
         assert_eq!(json["refreshable"], true);
     }
-
 }

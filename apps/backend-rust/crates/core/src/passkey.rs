@@ -1,7 +1,7 @@
 //! Passkey (WebAuthn credential) repository. Mirrors the Python `passkeys`
 //! table and the CRUD helpers in `routers/passkeys.py`. Runtime queries only.
 
-use chrono::{DateTime, Utc};
+use crate::compat::{DateTime, Utc};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
@@ -17,8 +17,8 @@ pub struct Passkey {
     pub transports: Option<String>,
     pub aaguid: Option<String>,
     pub name: Option<String>,
-    pub last_used_at: Option<DateTime<Utc>>,
-    pub created_at: Option<DateTime<Utc>>,
+    pub last_used_at: Option<DateTime>,
+    pub created_at: Option<DateTime>,
 }
 
 const COLUMNS: &str = "id, user_id, credential_id, public_key, sign_count, transports, \
@@ -119,9 +119,8 @@ pub async fn rename(
     user_id: Uuid,
     name: &str,
 ) -> Result<Option<Passkey>, sqlx::Error> {
-    let sql = format!(
-        "UPDATE passkeys SET name = $3 WHERE id = $1 AND user_id = $2 RETURNING {COLUMNS}"
-    );
+    let sql =
+        format!("UPDATE passkeys SET name = $3 WHERE id = $1 AND user_id = $2 RETURNING {COLUMNS}");
     Ok(sql_query!(&sql)
         .bind(id)
         .bind(user_id)
@@ -146,7 +145,7 @@ pub async fn touch_after_auth(
     pool: &PgPool,
     id: Uuid,
     sign_count: i32,
-    last_used_at: DateTime<Utc>,
+    last_used_at: DateTime,
 ) -> Result<(), sqlx::Error> {
     sql_query!("UPDATE passkeys SET sign_count = $2, last_used_at = $3 WHERE id = $1")
         .bind(id)
@@ -182,9 +181,18 @@ mod tests {
 
         let cred_id = format!("cred-{}", Uuid::new_v4());
         let pk = vec![0xa1u8, 0x01, 0x02];
-        let stored = insert(&pool, user.id, &cred_id, &pk, 0, Some("internal"), None, Some("Laptop"))
-            .await
-            .expect("insert passkey");
+        let stored = insert(
+            &pool,
+            user.id,
+            &cred_id,
+            &pk,
+            0,
+            Some("internal"),
+            None,
+            Some("Laptop"),
+        )
+        .await
+        .expect("insert passkey");
         assert_eq!(stored.credential_id, cred_id);
         assert_eq!(stored.public_key, pk);
 

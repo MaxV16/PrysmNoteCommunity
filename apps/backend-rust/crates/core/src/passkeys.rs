@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use crate::compat::{DateTime, Utc};
 use axum::extract::{Path, State};
 use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, HeaderValue};
@@ -18,7 +19,6 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
-use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use url::Url;
@@ -173,7 +173,7 @@ fn read_challenge(headers: &HeaderMap, expected_flow: &str) -> Result<(String, S
     Ok((payload.to_string(), user_id.to_string()))
 }
 
-fn iso(value: Option<chrono::DateTime<Utc>>) -> Value {
+fn iso(value: Option<DateTime>) -> Value {
     match value {
         Some(dt) => Value::String(dt.to_rfc3339()),
         None => Value::Null,

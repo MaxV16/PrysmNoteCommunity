@@ -16,6 +16,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::auth::{self, AuthUser};
+use crate::compat::DateTime;
 use crate::db;
 use crate::error::ApiError;
 use crate::task::DEFAULT_LIST_NAME;
@@ -40,7 +41,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/lists", get(list_lists).post(create_list))
         .route("/api/lists/", get(list_lists).post(create_list))
-        .route("/api/lists/{list_id}", axum::routing::patch(update_list).delete(delete_list))
+        .route(
+            "/api/lists/{list_id}",
+            axum::routing::patch(update_list).delete(delete_list),
+        )
 }
 
 #[derive(Deserialize)]
@@ -75,8 +79,8 @@ fn require_uuid(value: &str) -> Result<Uuid, ApiError> {
 }
 
 fn list_json(row: &sqlx::postgres::PgRow) -> Value {
-    let created: Option<chrono::DateTime<chrono::Utc>> = row.try_get("created_at").unwrap();
-    let updated: Option<chrono::DateTime<chrono::Utc>> = row.try_get("updated_at").unwrap();
+    let created: Option<DateTime> = row.try_get("created_at").unwrap();
+    let updated: Option<DateTime> = row.try_get("updated_at").unwrap();
     json!({
         "id": row.try_get::<Uuid, _>("id").unwrap().to_string(),
         "name": row.try_get::<String, _>("name").unwrap(),
@@ -116,8 +120,12 @@ async fn list_lists(
         return Ok(Json(cached));
     }
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
-    crate::task::default_list_id(&mut *tx, user.user_id).await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
+    crate::task::default_list_id(&mut *tx, user.user_id)
+        .await
+        .map_err(db_error)?;
     let rows = sql_query!(
         "SELECT id, name, position, created_at, updated_at FROM lists WHERE user_id = $1 \
          ORDER BY position, created_at",
@@ -149,7 +157,9 @@ async fn create_list(
         ));
     }
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
     let count: i64 = sql_query_scalar_infer!("SELECT COUNT(*) FROM lists WHERE user_id = $1")
         .bind(user.user_id)
         .fetch_one(&mut *tx)
@@ -190,7 +200,9 @@ async fn update_list(
     let list_id = require_uuid(&list_id)?;
     if let Some(name) = &req.name {
         if name.trim().is_empty() {
-            return Err(ApiError::Unprocessable("Name must not be empty".to_string()));
+            return Err(ApiError::Unprocessable(
+                "Name must not be empty".to_string(),
+            ));
         }
         if name.chars().count() > LIST_NAME_MAX {
             return Err(ApiError::Unprocessable(
@@ -199,7 +211,9 @@ async fn update_list(
         }
     }
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
     let Some(row) = get_owned_list(&mut *tx, list_id, user.user_id)
         .await
         .map_err(db_error)?
@@ -246,7 +260,9 @@ async fn delete_list(
     let user = require_user(&state, &headers)?;
     let list_id = require_uuid(&list_id)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
     let Some(row) = get_owned_list(&mut *tx, list_id, user.user_id)
         .await
         .map_err(db_error)?
@@ -336,13 +352,18 @@ mod tests {
             builder = builder.header("content-type", "application/json");
         }
         let request = builder
-            .body(body.map(|b| Body::from(b.to_string())).unwrap_or_else(Body::empty))
+            .body(
+                body.map(|b| Body::from(b.to_string()))
+                    .unwrap_or_else(Body::empty),
+            )
             .unwrap();
         app.oneshot(request).await.unwrap()
     }
 
     async fn body_json(res: axum::response::Response) -> Value {
-        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
@@ -355,8 +376,9 @@ mod tests {
         let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
             .await
             .unwrap();
-        let token = crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
-            .unwrap();
+        let token =
+            crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
+                .unwrap();
         let app = router().with_state(state.clone());
 
         // GET ensures the default list exists
@@ -382,7 +404,14 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
-        let res = call(app.clone(), "DELETE", &format!("/api/lists/{default_id}"), &token, None).await;
+        let res = call(
+            app.clone(),
+            "DELETE",
+            &format!("/api/lists/{default_id}"),
+            &token,
+            None,
+        )
+        .await;
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
 
         // create + delete a normal list
@@ -396,7 +425,14 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::OK);
         let work_id = body_json(res).await["id"].as_str().unwrap().to_string();
-        let res = call(app.clone(), "DELETE", &format!("/api/lists/{work_id}"), &token, None).await;
+        let res = call(
+            app.clone(),
+            "DELETE",
+            &format!("/api/lists/{work_id}"),
+            &token,
+            None,
+        )
+        .await;
         assert_eq!(res.status(), StatusCode::OK);
 
         sql_query!("DELETE FROM users WHERE id = $1")

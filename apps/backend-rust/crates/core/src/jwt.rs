@@ -3,7 +3,7 @@
 //! (exactly the Python layout), so a token minted by either backend is accepted
 //! by the other and nobody is logged out at cutover.
 
-use chrono::Utc;
+use crate::compat::Utc;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

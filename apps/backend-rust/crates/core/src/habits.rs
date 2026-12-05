@@ -1,11 +1,11 @@
 //! Habits + habit logs, mirroring the Python `/api/habits` router, including
 //! the day-by-day streak computation.
 
+use crate::compat::{DateTime, Duration, NaiveDate, Utc};
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::{Duration, NaiveDate, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
@@ -105,7 +105,7 @@ async fn habit_json(
     frequency: String,
     target_count: i32,
     color: Option<String>,
-    created_at: chrono::DateTime<Utc>,
+    created_at: DateTime,
     lookback: bool,
 ) -> Result<Value, sqlx::Error> {
     let rows = if lookback {
@@ -140,10 +140,7 @@ async fn habit_json(
     }))
 }
 
-pub(crate) async fn svc_list_habits(
-    state: &AppState,
-    user_id: Uuid,
-) -> Result<Value, ApiError> {
+pub(crate) async fn svc_list_habits(state: &AppState, user_id: Uuid) -> Result<Value, ApiError> {
     let mut tx = state.pool.begin().await.map_err(db_error)?;
     db::set_rls_user(&mut *tx, user_id, "")
         .await
@@ -159,7 +156,8 @@ pub(crate) async fn svc_list_habits(
 
     let ids: Vec<Uuid> = rows.iter().map(|row| row.try_get("id").unwrap()).collect();
     let cutoff = Utc::now().date_naive() - Duration::days(STREAK_LOOKBACK_DAYS);
-    let mut logs: std::collections::HashMap<Uuid, Vec<NaiveDate>> = std::collections::HashMap::new();
+    let mut logs: std::collections::HashMap<Uuid, Vec<NaiveDate>> =
+        std::collections::HashMap::new();
     if !ids.is_empty() {
         let log_rows = sql_query!(
             "SELECT habit_id, completed_at FROM habit_logs WHERE habit_id = ANY($1) AND completed_at >= $2",
@@ -180,7 +178,7 @@ pub(crate) async fn svc_list_habits(
         .iter()
         .map(|row| {
             let id: Uuid = row.try_get("id").unwrap();
-            let created_at: Option<chrono::DateTime<Utc>> = row.try_get("created_at").unwrap();
+            let created_at: Option<DateTime> = row.try_get("created_at").unwrap();
             let dates = logs.get(&id).cloned().unwrap_or_default();
             json!({
                 "id": id.to_string(),
@@ -231,7 +229,7 @@ pub(crate) async fn svc_create_habit(
     .map_err(db_error)?;
 
     let id: Uuid = row.try_get("id").unwrap();
-    let created_at: Option<chrono::DateTime<Utc>> = row.try_get("created_at").unwrap();
+    let created_at: Option<DateTime> = row.try_get("created_at").unwrap();
     tx.commit().await.map_err(db_error)?;
 
     Ok(json!({
@@ -324,7 +322,9 @@ pub(crate) async fn svc_update_habit(
         row.try_get("frequency").unwrap(),
         row.try_get("target_count").unwrap(),
         row.try_get("color").unwrap(),
-        row.try_get::<Option<chrono::DateTime<Utc>>, _>("created_at").unwrap().unwrap_or_default(),
+        row.try_get::<Option<DateTime>, _>("created_at")
+            .unwrap()
+            .unwrap_or_default(),
         false,
     )
     .await
@@ -342,7 +342,9 @@ async fn update_habit(
 ) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
     let id = require_uuid(&habit_id)?;
-    Ok(Json(svc_update_habit(&state, user.user_id, id, payload).await?))
+    Ok(Json(
+        svc_update_habit(&state, user.user_id, id, payload).await?,
+    ))
 }
 
 pub(crate) async fn svc_delete_habit(
@@ -404,12 +406,13 @@ pub(crate) async fn svc_toggle_habit_log(
     }
 
     let today = Utc::now().date_naive();
-    let existing_log = sql_query!("SELECT id FROM habit_logs WHERE habit_id = $1 AND completed_at = $2")
-        .bind(id)
-        .bind(today)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_error)?;
+    let existing_log =
+        sql_query!("SELECT id FROM habit_logs WHERE habit_id = $1 AND completed_at = $2")
+            .bind(id)
+            .bind(today)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_error)?;
 
     let logged = if existing_log.is_some() {
         sql_query!("DELETE FROM habit_logs WHERE habit_id = $1 AND completed_at = $2")
@@ -501,7 +504,7 @@ pub(crate) async fn svc_get_habit_logs(
         .map(|row| {
             let log_id: Uuid = row.try_get("id").unwrap();
             let completed_at: NaiveDate = row.try_get("completed_at").unwrap();
-            let created_at: Option<chrono::DateTime<Utc>> = row.try_get("created_at").unwrap();
+            let created_at: Option<DateTime> = row.try_get("created_at").unwrap();
             json!({
                 "id": log_id.to_string(),
                 "completed_at": completed_at.format("%Y-%m-%d").to_string(),
@@ -568,7 +571,13 @@ mod tests {
         Some(AppState::lazy(settings))
     }
 
-    async fn call(app: &Router, method: &str, uri: &str, token: &str, body: Option<Value>) -> axum::response::Response {
+    async fn call(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        token: &str,
+        body: Option<Value>,
+    ) -> axum::response::Response {
         let mut builder = Request::builder()
             .method(method)
             .uri(uri)
@@ -584,7 +593,9 @@ mod tests {
     }
 
     async fn body_json(res: axum::response::Response) -> Value {
-        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     }
 
@@ -597,30 +608,67 @@ mod tests {
         let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
             .await
             .unwrap();
-        let token = crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0).unwrap();
+        let token =
+            crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
+                .unwrap();
         let app = router().with_state(state.clone());
 
-        let res = call(&app, "POST", "/api/habits", &token, Some(json!({"title": "Read"}))).await;
+        let res = call(
+            &app,
+            "POST",
+            "/api/habits",
+            &token,
+            Some(json!({"title": "Read"})),
+        )
+        .await;
         assert_eq!(res.status(), StatusCode::OK);
         let habit = body_json(res).await;
         let habit_id = habit["id"].as_str().unwrap().to_string();
         assert_eq!(habit["streak"], json!(0));
 
-        let res = call(&app, "POST", &format!("/api/habits/{habit_id}/log"), &token, None).await;
+        let res = call(
+            &app,
+            "POST",
+            &format!("/api/habits/{habit_id}/log"),
+            &token,
+            None,
+        )
+        .await;
         assert_eq!(res.status(), StatusCode::OK);
         let toggled = body_json(res).await;
         assert_eq!(toggled["logged"], json!(true));
         assert_eq!(toggled["streak"], json!(1));
 
-        let res = call(&app, "GET", &format!("/api/habits/{habit_id}/logs"), &token, None).await;
+        let res = call(
+            &app,
+            "GET",
+            &format!("/api/habits/{habit_id}/logs"),
+            &token,
+            None,
+        )
+        .await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_json(res).await.as_array().unwrap().len(), 1);
 
-        let res = call(&app, "POST", &format!("/api/habits/{habit_id}/log"), &token, None).await;
+        let res = call(
+            &app,
+            "POST",
+            &format!("/api/habits/{habit_id}/log"),
+            &token,
+            None,
+        )
+        .await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_json(res).await["logged"], json!(false));
 
-        let res = call(&app, "DELETE", &format!("/api/habits/{habit_id}"), &token, None).await;
+        let res = call(
+            &app,
+            "DELETE",
+            &format!("/api/habits/{habit_id}"),
+            &token,
+            None,
+        )
+        .await;
         assert_eq!(res.status(), StatusCode::OK);
 
         sql_query!("DELETE FROM users WHERE id = $1")

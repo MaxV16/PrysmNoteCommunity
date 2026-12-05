@@ -6,7 +6,7 @@
 //! (the MCP path) happen before a user identity exists, so they run on the
 //! system pool rather than an RLS-keyed transaction.
 
-use chrono::{DateTime, Utc};
+use crate::compat::DateTime;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -37,8 +37,7 @@ fn generate_raw_token() -> String {
     format!("{TOKEN_PREFIX}{encoded}")
 }
 
-const COLUMNS: &str =
-    "id, user_id, name, token_hash, prefix, created_at, last_used_at, revoked_at";
+const COLUMNS: &str = "id, user_id, name, token_hash, prefix, created_at, last_used_at, revoked_at";
 
 /// A persisted Personal Access Token row (never carries the plaintext).
 #[derive(Debug, Clone)]
@@ -47,9 +46,9 @@ pub struct TokenRow {
     pub user_id: Uuid,
     pub name: String,
     pub prefix: String,
-    pub created_at: Option<DateTime<Utc>>,
-    pub last_used_at: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub created_at: Option<DateTime>,
+    pub last_used_at: Option<DateTime>,
+    pub revoked_at: Option<DateTime>,
 }
 
 fn row_to_token(row: &sqlx::postgres::PgRow) -> TokenRow {
@@ -175,7 +174,8 @@ pub async fn revoke_token(
     if result.rows_affected() == 0 {
         // Either missing, foreign, or already revoked; still report 404 for a
         // row the caller does not own, and surface "not found" otherwise.
-        let exists = sql_query_scalar!(i64, 
+        let exists = sql_query_scalar!(
+            i64,
             "SELECT COUNT(*)::bigint FROM api_tokens WHERE id = $1 AND user_id = $2",
         )
         .bind(token_id)
@@ -236,7 +236,9 @@ mod tests {
 
         revoke_token(&mut *conn, created.id, user.id).await.unwrap();
         assert!(lookup_token(&mut *conn, &raw).await.unwrap().is_none());
-        assert!(revoke_token(&mut *conn, Uuid::new_v4(), user.id).await.is_err());
+        assert!(revoke_token(&mut *conn, Uuid::new_v4(), user.id)
+            .await
+            .is_err());
 
         drop(conn);
         sql_query!("DELETE FROM users WHERE id = $1")
