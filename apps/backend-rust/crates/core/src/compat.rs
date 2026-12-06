@@ -752,4 +752,53 @@ mod tests {
         let numerical: DateTime = serde_json::from_str("\"2026-10-18T09:00:00+00:00\"").unwrap();
         assert_eq!(zulu, numerical);
     }
+
+    #[test]
+    fn month_addition_clamps_and_fractional_rfc3339() {
+        let jan31 = NaiveDate::from_ymd_opt(2026, 1, 31).unwrap();
+        assert_eq!(
+            jan31
+                .checked_add_months(Months::new(1))
+                .expect("jiff clamps to the last valid day")
+                .to_string(),
+            "2026-02-28"
+        );
+        let instant = DateTime::from_timestamp(0, 123_456_000).unwrap();
+        assert_eq!(
+            instant.to_rfc3339(),
+            "1970-01-01T00:00:00.123456+00:00"
+        );
+    }
+
+    #[test]
+    fn time_zone_conversion_and_dst() {
+        // 2026-01-01T12:00:00Z in London is 12:00 (GMT).
+        let winter = DateTime::from_timestamp(1_767_268_800, 0).unwrap();
+        assert_eq!(
+            winter
+                .civil_in_time_zone("Europe/London")
+                .unwrap()
+                .format("%Y-%m-%d %H:%M"),
+            "2026-01-01 12:00"
+        );
+        // 2026-07-01T12:00:00Z in London is 13:00 (BST).
+        let summer = DateTime::from_timestamp(1_782_907_200, 0).unwrap();
+        assert_eq!(
+            summer
+                .civil_in_time_zone("Europe/London")
+                .unwrap()
+                .format("%H:%M"),
+            "13:00"
+        );
+        // 2026-01-01T00:30:00Z is still 2025-12-31 in New York.
+        let boundary = DateTime::from_timestamp(1_767_227_400, 0).unwrap();
+        assert_eq!(
+            boundary
+                .date_in_time_zone("America/New_York")
+                .unwrap()
+                .to_string(),
+            "2025-12-31"
+        );
+        assert!(winter.date_in_time_zone("Not/AZone").is_none());
+    }
 }

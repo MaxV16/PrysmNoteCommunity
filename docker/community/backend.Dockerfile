@@ -17,7 +17,7 @@ RUN cargo build --release --no-default-features --bin prysm-server
 FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates libssl3 \
+    && apt-get install -y --no-install-recommends curl ca-certificates libssl3 tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 1000 prysm
 

@@ -550,6 +550,49 @@ mod tests {
     }
 
     #[test]
+    fn ui_generated_rules() {
+        // The AI's weekday rule.
+        let dates = expand(
+            date(2026, 1, 5),
+            "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=5",
+            10,
+        );
+        assert_eq!(
+            dates,
+            vec![
+                date(2026, 1, 5),
+                date(2026, 1, 6),
+                date(2026, 1, 7),
+                date(2026, 1, 8),
+                date(2026, 1, 9),
+            ]
+        );
+        // The date picker's monthly and yearly rules.
+        let dates = expand(date(2026, 1, 20), "FREQ=MONTHLY;BYMONTHDAY=20;COUNT=3", 10);
+        assert_eq!(
+            dates,
+            vec![date(2026, 1, 20), date(2026, 2, 20), date(2026, 3, 20)]
+        );
+        let dates = expand(date(2026, 6, 20), "FREQ=YEARLY;BYMONTHDAY=20;COUNT=2", 10);
+        assert_eq!(dates, vec![date(2026, 6, 20), date(2027, 6, 20)]);
+    }
+
+    #[test]
+    fn until_datetime_prefix_and_last_day() {
+        let dates = expand(date(2026, 1, 1), "RRULE:FREQ=DAILY;UNTIL=20260103T000000Z", 10);
+        assert_eq!(dates.len(), 3);
+        let dates = expand(
+            date(2026, 1, 1),
+            "rrule:freq=monthly;bymonthday=-1;count=3",
+            10,
+        );
+        assert_eq!(
+            dates,
+            vec![date(2026, 1, 31), date(2026, 2, 28), date(2026, 3, 31)]
+        );
+    }
+
+    #[test]
     fn malformed_yields_nothing() {
         assert!(expand(date(2026, 1, 1), "NOT A RULE", 10).is_empty());
         assert!(expand(date(2026, 1, 1), "FREQ=FORTNIGHTLY", 10).is_empty());
