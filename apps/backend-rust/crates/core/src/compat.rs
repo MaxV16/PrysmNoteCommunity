@@ -728,6 +728,11 @@ mod tests {
         assert_eq!(serde_json::to_string(&date).unwrap(), "\"2026-10-18\"");
         let time = NaiveTime::from_hms_opt(9, 5, 0).unwrap();
         assert_eq!(serde_json::to_string(&time).unwrap(), "\"09:05:00\"");
+        let civil = date.and_hms_opt(9, 0, 0).unwrap();
+        assert_eq!(
+            serde_json::to_string(&civil).unwrap(),
+            "\"2026-10-18T09:00:00\""
+        );
     }
 
     #[test]
@@ -789,6 +794,11 @@ mod tests {
                 .unwrap()
                 .format("%H:%M"),
             "13:00"
+        );
+        // The email poller defaults to the literal "UTC" name.
+        assert_eq!(
+            winter.civil_in_time_zone("UTC").unwrap().format("%H:%M"),
+            "12:00"
         );
         // 2026-01-01T00:30:00Z is still 2025-12-31 in New York.
         let boundary = DateTime::from_timestamp(1_767_227_400, 0).unwrap();
