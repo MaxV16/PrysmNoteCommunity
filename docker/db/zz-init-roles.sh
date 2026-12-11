@@ -46,9 +46,9 @@ if [[ -n "${DB_APP_PASSWORD:-}" ]]; then
       END IF;
     END \$\$;
   "
-  # The app role owns the schema objects so startup create_all, Alembic migrations,
-  # and idempotent ALTERs can run as the app role. Ownership does NOT grant
-  # BYPASSRLS, so row-level security is still enforced on its connection.
+  # The app role owns the schema objects so boot-time schema provisioning and
+  # idempotent ALTERs can run as the app role. Ownership does NOT grant BYPASSRLS,
+  # so row-level security is still enforced on its connection.
   psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$_db" -c "
     DO \$\$ DECLARE r RECORD;
     BEGIN
@@ -85,7 +85,7 @@ if [[ -n "${DB_SYSTEM_PASSWORD:-}" ]]; then
   "
 fi
 
-# Tables are created at runtime by the app role (startup create_all + Alembic),
+# Tables are created at runtime by the app role (schema provisioning on boot),
 # so the one-time GRANT ... ON ALL TABLES above does not cover them and the
 # BYPASSRLS system role gets "permission denied for table <new_table>". Set
 # default privileges so every object the app role creates is automatically

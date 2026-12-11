@@ -1,79 +1,49 @@
-# Environment
+# Secrets and real data (never commit). Keep *.example templates tracked.
 .env
 .env.local
 .env.*.local
-# Real prod/live secret files (never commit); keep *.example templates tracked.
 .env.prod
 .env.production
-
-# Database backups (real data - never commit)
 backups/
+.deploy-ssh/
 
-# Dependencies
+# Dependencies and build output
 node_modules/
-.pnp
-.pnp.js
-
-# Next.js
 .next/
 out/
-
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.egg-info/
-.eggs/
 dist/
 build/
-*.egg
-.ruff_cache/
-
-# Build artifacts
-tsconfig.tsbuildinfo
+.turbo/
+apps/frontend/.turbo/
 *.tsbuildinfo
+/apps/backend-rust/target/
+.community-build/
 
-# IDE
+# Python (only ee/scripts/create_stripe_prices.py is left)
+__pycache__/
+*.py[cod]
+
+# Electron and desktop releases
+electron/out/
+# the generic build/ rule above must not hide them, or CI ships a stock icon.
+# Generated for signed macOS passkey builds; embeds the Apple Team ID.
+
+
+# Android signing material and build output
+
+# Agent tooling and local artifacts
+.kilo/
+plans/
+.plans/
+.opencode/
+.playwright-mcp/
+/app.yml
+
+# IDE and OS
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
-
-# OS
 .DS_Store
 Thumbs.db
-
-# Electron
-electron/out/
-
-
-
-# Generated at build time by scripts/build-desktop.mjs for signed macOS builds
-# (native Touch ID passkeys). Never commit: it embeds the Apple Team ID.
-
-
-# Kilo agent plans
-.kilo/
-plans/
-.plans/
-
-# opencode local tooling (semantic-search + codebase-index artifacts/config)
-.opencode/
-
-# Turborepo artifacts
-.turbo/
-apps/frontend/.turbo/
-
-# Android signing material and build output (the upload key never ships)
-
-# Rust build output
-/apps/backend-rust/target/
-
-# deploy ssh key
-.deploy-ssh/
-.community-build/
-
-# Playwright MCP artifacts (page snapshots, console logs)
-.playwright-mcp/
-/app.yml

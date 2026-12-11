@@ -1,8 +1,9 @@
--- This script runs on first Docker PostgreSQL startup (docker-entrypoint-initdb.d).
--- It provides the baseline schema. For production schema evolution, use Alembic
--- migrations (apps/backend/alembic/). The initial Alembic migration (0001) creates
--- the pgvector/pgcrypto extensions so both paths are supported.
--- See apps/backend/alembic/versions/0001_initial_schema.py
+-- Runs once on first Postgres initialization (docker-entrypoint-initdb.d) in the dev
+-- and prod compose stacks. It seeds the extensions and a partial baseline schema.
+-- The Rust server is the source of truth: it applies crates/core/sql/core_schema.sql
+-- and idempotent migrations on every boot. docker/db/zz-init-roles.sh runs after this
+-- and must stay second (zz- prefix), because it grants on the tables created here.
+-- The community compose does not mount this file on purpose.
 
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
