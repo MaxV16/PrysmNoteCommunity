@@ -1,4 +1,13 @@
+# Normalize all text files to LF in the repository and in the worktree.
+# Without this, a Windows editor or Syncthing sync can rewrite the whole tree as
+# CRLF and make every tracked file look modified (750 files of pure noise).
+* text=auto eol=lf
+
 
 # Docker entrypoint scripts must keep LF: a CRLF shebang fails with "required file not found" on Linux containers.
 *.sh text eol=lf
+
+# Windows batch files must keep CRLF (gradlew.bat, docker entrypoints under cmd).
+*.bat text eol=crlf
+*.cmd text eol=crlf
 
