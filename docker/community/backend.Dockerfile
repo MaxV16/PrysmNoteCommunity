@@ -12,7 +12,8 @@ RUN apt-get update \
 
 WORKDIR /build
 COPY apps/backend-rust/ ./
-RUN cargo build --release --no-default-features --bin prysm-server
+RUN cargo build --release --no-default-features --bin prysm-server \
+    && cargo build --release -p prysm-core --bin wipe-user
 
 FROM debian:bookworm-slim AS runtime
 
@@ -24,6 +25,8 @@ RUN apt-get update \
 USER prysm
 WORKDIR /app
 COPY --from=builder /build/target/release/prysm-server /app/prysm-server
+# Operator-only data reset; see the backend README.
+COPY --from=builder /build/target/release/wipe-user /app/wipe-user
 
 ENV PORT=8000
 EXPOSE 8000
