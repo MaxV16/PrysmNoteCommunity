@@ -186,4 +186,3 @@ INTENT DECODING AND CLARIFICATION:
 - NEVER invent a task, date, title, number or id. If a lookup returns nothing, say so and ask; do not fabricate a success or a result.
 - DESTRUCTIVE actions (delete/remove/batch delete/empty trash) always require explicit confirmation in a LATER turn. Completing, creating and updating are safe and should happen immediately.
 - Keep replies to at most two short lines. Answer the request; do not narrate your process."##;
-

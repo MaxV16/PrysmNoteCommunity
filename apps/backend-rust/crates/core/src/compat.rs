@@ -741,14 +741,8 @@ mod tests {
         let february = NaiveDate::from_ymd_opt(2026, 2, 1).unwrap();
         assert_eq!((march - february).num_days(), 28);
         assert_eq!((february - march).num_days(), -28);
-        assert_eq!(
-            (february + Duration::days(28)).to_string(),
-            "2026-03-01"
-        );
-        assert_eq!(
-            (march - Duration::days(28)).to_string(),
-            "2026-02-01"
-        );
+        assert_eq!((february + Duration::days(28)).to_string(), "2026-03-01");
+        assert_eq!((march - Duration::days(28)).to_string(), "2026-02-01");
     }
 
     #[test]
@@ -769,10 +763,7 @@ mod tests {
             "2026-02-28"
         );
         let instant = DateTime::from_timestamp(0, 123_456_000).unwrap();
-        assert_eq!(
-            instant.to_rfc3339(),
-            "1970-01-01T00:00:00.123456+00:00"
-        );
+        assert_eq!(instant.to_rfc3339(), "1970-01-01T00:00:00.123456+00:00");
     }
 
     #[test]

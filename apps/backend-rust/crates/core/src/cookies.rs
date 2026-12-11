@@ -29,8 +29,7 @@ pub fn clear_cookie(name: &str, secure: bool) -> String {
 }
 
 fn build(name: &str, value: &str, max_age: i64, secure: bool) -> String {
-    let mut cookie =
-        format!("{name}={value}; Max-Age={max_age}; Path=/; HttpOnly; SameSite=Lax");
+    let mut cookie = format!("{name}={value}; Max-Age={max_age}; Path=/; HttpOnly; SameSite=Lax");
     if secure {
         cookie.push_str("; Secure");
     }

@@ -19,7 +19,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/preferences", get(list_prefs).put(set_prefs_bulk))
         .route("/api/preferences/", get(list_prefs))
-        .route("/api/preferences/{key}", axum::routing::put(set_pref).delete(delete_pref))
+        .route(
+            "/api/preferences/{key}",
+            axum::routing::put(set_pref).delete(delete_pref),
+        )
 }
 
 #[derive(Deserialize)]
@@ -100,7 +103,9 @@ async fn set_pref(
     tx.commit().await.map_err(db_error)?;
 
     let stored: Option<Value> = row.try_get("value").unwrap();
-    Ok(Json(json!({ "key": key, "value": stored.unwrap_or(Value::Null) })))
+    Ok(Json(
+        json!({ "key": key, "value": stored.unwrap_or(Value::Null) }),
+    ))
 }
 
 fn validate_key(key: &str) -> Result<(), ApiError> {
@@ -221,7 +226,13 @@ mod tests {
         Some(AppState::lazy(settings))
     }
 
-    async fn call(app: &Router, method: &str, uri: &str, token: &str, body: Option<Value>) -> axum::response::Response {
+    async fn call(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        token: &str,
+        body: Option<Value>,
+    ) -> axum::response::Response {
         let mut builder = Request::builder()
             .method(method)
             .uri(uri)
@@ -237,7 +248,9 @@ mod tests {
     }
 
     async fn body_json(res: axum::response::Response) -> Value {
-        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     }
 
@@ -250,7 +263,9 @@ mod tests {
         let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
             .await
             .unwrap();
-        let token = crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0).unwrap();
+        let token =
+            crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
+                .unwrap();
         let app = router().with_state(state.clone());
 
         let res = call(

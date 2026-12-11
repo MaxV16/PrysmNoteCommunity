@@ -56,7 +56,10 @@ impl std::fmt::Debug for Settings {
             .field("api_rate_limit_enabled", &self.api_rate_limit_enabled)
             .field("api_rate_limit_per_min", &self.api_rate_limit_per_min)
             .field("notifications_enabled", &self.notifications_enabled)
-            .field("notification_loop_interval", &self.notification_loop_interval)
+            .field(
+                "notification_loop_interval",
+                &self.notification_loop_interval,
+            )
             .field("digest_hour", &self.digest_hour)
             .field("secrets", &"<redacted>")
             .finish()
@@ -64,7 +67,8 @@ impl std::fmt::Debug for Settings {
 }
 
 impl Settings {
-    pub fn from_env() -> Self {        let database_url = env::var("DATABASE_URL")
+    pub fn from_env() -> Self {
+        let database_url = env::var("DATABASE_URL")
             .unwrap_or_else(|_| "postgresql://prysm:prysm@localhost:5432/prysm_note".to_string());
         let jwt_secret_key = env::var("JWT_SECRET_KEY").unwrap_or_default();
         let encryption_key = env::var("ENCRYPTION_KEY").unwrap_or_default();

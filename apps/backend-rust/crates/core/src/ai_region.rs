@@ -113,7 +113,10 @@ mod tests {
 
     #[test]
     fn chain_splitting_drops_empties() {
-        assert_eq!(parse_chain("a, ,b,"), vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(
+            parse_chain("a, ,b,"),
+            vec!["a".to_string(), "b".to_string()]
+        );
     }
 
     #[test]

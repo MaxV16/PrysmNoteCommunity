@@ -65,7 +65,9 @@ async fn search(
     let mode = params.mode.unwrap_or_else(|| "text".to_string());
 
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
 
     if mode == "semantic" {
         let out = semantic_search(&state, user.user_id, &mut tx, &q).await?;
@@ -178,7 +180,9 @@ mod tests {
     }
 
     async fn body_json(res: axum::response::Response) -> Value {
-        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     }
 
@@ -191,23 +195,21 @@ mod tests {
         let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
             .await
             .unwrap();
-        let token = crate::jwt::encode_access(
-            &state.settings.jwt_secret_key,
-            &user.id.to_string(),
-            0,
-        )
-        .unwrap();
+        let token =
+            crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
+                .unwrap();
         let app = router().with_state(state.clone());
 
         // A tag named "billing" attached to a task whose title does not contain it.
         let mut tx = state.pool.begin().await.unwrap();
         db::set_rls_user(&mut *tx, user.id, "").await.unwrap();
-        let tag: uuid::Uuid =
-            sql_query_scalar_infer!("INSERT INTO tags (user_id, name) VALUES ($1, 'billing') RETURNING id")
-                .bind(user.id)
-                .fetch_one(&mut *tx)
-                .await
-                .unwrap();
+        let tag: uuid::Uuid = sql_query_scalar_infer!(
+            "INSERT INTO tags (user_id, name) VALUES ($1, 'billing') RETURNING id"
+        )
+        .bind(user.id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
         let tagged: uuid::Uuid = sql_query_scalar_infer!(
             "INSERT INTO tasks (user_id, title, description, status, priority, is_all_day, is_archived, sort_order) \
              VALUES ($1, 'Fix the checkout flow', NULL, 'todo'::task_status, 2, false, false, 0) RETURNING id",
@@ -282,12 +284,9 @@ mod tests {
         let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
             .await
             .unwrap();
-        let token = crate::jwt::encode_access(
-            &state.settings.jwt_secret_key,
-            &user.id.to_string(),
-            0,
-        )
-        .unwrap();
+        let token =
+            crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
+                .unwrap();
         let app = router().with_state(state.clone());
 
         let mut tx = state.pool.begin().await.unwrap();
@@ -326,12 +325,9 @@ mod tests {
         let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
             .await
             .unwrap();
-        let token = crate::jwt::encode_access(
-            &state.settings.jwt_secret_key,
-            &user.id.to_string(),
-            0,
-        )
-        .unwrap();
+        let token =
+            crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
+                .unwrap();
         let app = router().with_state(state.clone());
 
         let res = call(&app, "/api/search?q=test&mode=semantic", &token).await;

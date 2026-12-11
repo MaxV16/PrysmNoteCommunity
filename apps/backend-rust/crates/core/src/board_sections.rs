@@ -191,7 +191,8 @@ async fn seeded_flag(
     user_id: Uuid,
     kind: &str,
 ) -> Result<bool, sqlx::Error> {
-    Ok(sql_query_scalar!(i32, 
+    Ok(sql_query_scalar!(
+        i32,
         "SELECT 1 FROM user_preferences WHERE user_id = $1 AND key = $2",
     )
     .bind(user_id)
@@ -473,13 +474,15 @@ async fn update_section(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let exists =
-        sql_query_scalar!(i32, "SELECT 1 FROM board_sections WHERE id = $1 AND user_id = $2")
-            .bind(section_id)
-            .bind(user.user_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(db_error)?;
+    let exists = sql_query_scalar!(
+        i32,
+        "SELECT 1 FROM board_sections WHERE id = $1 AND user_id = $2"
+    )
+    .bind(section_id)
+    .bind(user.user_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_error)?;
     if exists.is_none() {
         return Err(ApiError::NotFound("Section not found".to_string()));
     }
@@ -531,13 +534,15 @@ async fn delete_section(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let exists =
-        sql_query_scalar!(i32, "SELECT 1 FROM board_sections WHERE id = $1 AND user_id = $2")
-            .bind(section_id)
-            .bind(user.user_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(db_error)?;
+    let exists = sql_query_scalar!(
+        i32,
+        "SELECT 1 FROM board_sections WHERE id = $1 AND user_id = $2"
+    )
+    .bind(section_id)
+    .bind(user.user_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_error)?;
     if exists.is_none() {
         return Err(ApiError::NotFound("Section not found".to_string()));
     }

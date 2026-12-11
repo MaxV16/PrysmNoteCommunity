@@ -166,18 +166,23 @@ async fn stream_events(
         Ok::<Event, Infallible>(Event::default().retry(Duration::from_secs(5))),
         Ok::<Event, Infallible>(Event::default().comment("connected")),
     ]);
-    let changes = BroadcastStream::new(state.events.subscribe(user_id)).filter_map(move |msg| match msg {
-        Ok(event) => {
-            let payload = json!({ "resource": event.resource, "ids": [] }).to_string();
-            Some(Ok(Event::default().event("change").data(payload)))
-        }
-        Err(_) => None,
-    });
+    let changes =
+        BroadcastStream::new(state.events.subscribe(user_id)).filter_map(move |msg| match msg {
+            Ok(event) => {
+                let payload = json!({ "resource": event.resource, "ids": [] }).to_string();
+                Some(Ok(Event::default().event("change").data(payload)))
+            }
+            Err(_) => None,
+        });
 
     // nginx buffers proxied responses by default; without this header a change
     // signal can sit in a proxy buffer instead of reaching the browser now.
     let mut response = Sse::new(initial.chain(changes))
-        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("ping"))
+        .keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(15))
+                .text("ping"),
+        )
         .into_response();
     response
         .headers_mut()

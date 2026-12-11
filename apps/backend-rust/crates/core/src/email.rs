@@ -79,7 +79,10 @@ pub async fn send_email(
         _ => settings.admin_email(),
     };
     if sender.is_empty() {
-        tracing::warn!("No ADMIN_EMAIL configured, skipping email to {}: {subject}", mask_email(to_address));
+        tracing::warn!(
+            "No ADMIN_EMAIL configured, skipping email to {}: {subject}",
+            mask_email(to_address)
+        );
         return false;
     }
 
@@ -88,14 +91,21 @@ pub async fn send_email(
     }
 
     if settings.smtp_host().is_empty() {
-        tracing::warn!("SMTP not configured, skipping email to {}: {subject}", mask_email(to_address));
+        tracing::warn!(
+            "SMTP not configured, skipping email to {}: {subject}",
+            mask_email(to_address)
+        );
         return false;
     }
     send_smtp(settings, to_address, subject, body, &sender).await
 }
 
 /// Send the one-time welcome note. Never panics; returns `false` on failure.
-pub async fn send_welcome_email(settings: &Settings, to_address: &str, display_name: Option<&str>) -> bool {
+pub async fn send_welcome_email(
+    settings: &Settings,
+    to_address: &str,
+    display_name: Option<&str>,
+) -> bool {
     let body = match display_name {
         Some(name) if !name.trim().is_empty() => format!("Hi {name},\n\n{WELCOME_BODY}"),
         _ => WELCOME_BODY.to_string(),
@@ -128,19 +138,32 @@ The Prysm Note team\n"
 }
 
 /// Send the inactivity warning email. Never panics; returns `false` on failure.
-pub async fn send_inactivity_warning(settings: &Settings, to_address: &str, grace_days: i64) -> bool {
+pub async fn send_inactivity_warning(
+    settings: &Settings,
+    to_address: &str,
+    grace_days: i64,
+) -> bool {
     let body = inactivity_body(&settings.app_origin, grace_days);
     send_email(settings, to_address, INACTIVITY_SUBJECT, &body, None).await
 }
 
-async fn send_brevo(settings: &Settings, to_address: &str, subject: &str, body: &str, sender: &str) -> bool {
+async fn send_brevo(
+    settings: &Settings,
+    to_address: &str,
+    subject: &str,
+    body: &str,
+    sender: &str,
+) -> bool {
     let payload = serde_json::json!({
         "sender": {"name": "Prysm Note", "email": sender},
         "to": [{"email": to_address}],
         "subject": subject,
         "textContent": body,
     });
-    let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build() {
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+    {
         Ok(client) => client,
         Err(_) => return false,
     };
@@ -187,7 +210,13 @@ async fn send_brevo(settings: &Settings, to_address: &str, subject: &str, body: 
     false
 }
 
-async fn send_smtp(settings: &Settings, to_address: &str, subject: &str, body: &str, sender: &str) -> bool {
+async fn send_smtp(
+    settings: &Settings,
+    to_address: &str,
+    subject: &str,
+    body: &str,
+    sender: &str,
+) -> bool {
     use lettre::message::Mailbox;
     use lettre::transport::smtp::authentication::Credentials;
     use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
@@ -207,7 +236,12 @@ async fn send_smtp(settings: &Settings, to_address: &str, subject: &str, body: &
         }
     };
 
-    let message = match Message::builder().from(from).to(to).subject(subject).body(body.to_string()) {
+    let message = match Message::builder()
+        .from(from)
+        .to(to)
+        .subject(subject)
+        .body(body.to_string())
+    {
         Ok(message) => message,
         Err(err) => {
             tracing::warn!("Could not build email to {}: {err}", mask_email(to_address));
@@ -241,7 +275,10 @@ async fn send_smtp(settings: &Settings, to_address: &str, subject: &str, body: &
     match mailer.send(message).await {
         Ok(_) => true,
         Err(err) => {
-            tracing::warn!("Failed to send email via SMTP to {}: {err}", mask_email(to_address));
+            tracing::warn!(
+                "Failed to send email via SMTP to {}: {err}",
+                mask_email(to_address)
+            );
             false
         }
     }

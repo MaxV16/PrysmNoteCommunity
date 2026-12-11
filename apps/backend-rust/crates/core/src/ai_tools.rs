@@ -113,9 +113,10 @@ pub fn mutation_resource(tool_name: &str) -> Option<&'static str> {
             Some("watchlist")
         }
         "create_habit" | "update_habit" | "delete_habit" | "toggle_habit_log" => Some("habits"),
-        "vault_create_note" | "vault_update_note" | "vault_append_to_note" | "vault_delete_note" => {
-            Some("vault")
-        }
+        "vault_create_note"
+        | "vault_update_note"
+        | "vault_append_to_note"
+        | "vault_delete_note" => Some("vault"),
         _ => None,
     }
 }
@@ -233,22 +234,36 @@ impl ToolFamily {
             return Some(ToolFamily::Notes);
         }
         match tool_name {
-            "check_calendar" | "detect_conflicts" | "suggest_best_time" | "add_event"
+            "check_calendar"
+            | "detect_conflicts"
+            | "suggest_best_time"
+            | "add_event"
             | "get_upcoming_deadlines" => Some(ToolFamily::Scheduling),
-            "get_subtasks" | "create_subtask" | "update_subtask" | "delete_subtask"
-            | "reorder_subtasks" | "convert_description_to_subtasks"
-            | "convert_subtasks_to_description" | "suggest_subtasks" => Some(ToolFamily::Subtasks),
+            "get_subtasks"
+            | "create_subtask"
+            | "update_subtask"
+            | "delete_subtask"
+            | "reorder_subtasks"
+            | "convert_description_to_subtasks"
+            | "convert_subtasks_to_description"
+            | "suggest_subtasks" => Some(ToolFamily::Subtasks),
             "list_tags" | "add_tag_to_task" => Some(ToolFamily::Tags),
             "create_list" | "list_lists" | "rename_list" | "delete_list" => Some(ToolFamily::Lists),
-            "batch_create_tasks" | "batch_delete_tasks" | "delete_matching_tasks"
-            | "cancel_task_by_keywords" | "organize_timeline_into_sections" => Some(ToolFamily::Bulk),
+            "batch_create_tasks"
+            | "batch_delete_tasks"
+            | "delete_matching_tasks"
+            | "cancel_task_by_keywords"
+            | "organize_timeline_into_sections" => Some(ToolFamily::Bulk),
             "duplicate_task" | "restore_task" | "link_tasks" | "get_task_stats" => {
                 Some(ToolFamily::Misc)
             }
-            "search_titles" | "list_watchlist" | "add_watchlist_item" | "update_watchlist_item"
+            "search_titles"
+            | "list_watchlist"
+            | "add_watchlist_item"
+            | "update_watchlist_item"
             | "remove_watchlist_item" => Some(ToolFamily::Watchlist),
-            "list_habits" | "create_habit" | "update_habit" | "delete_habit" | "toggle_habit_log"
-            | "get_habit_logs" => Some(ToolFamily::Habits),
+            "list_habits" | "create_habit" | "update_habit" | "delete_habit"
+            | "toggle_habit_log" | "get_habit_logs" => Some(ToolFamily::Habits),
             _ => None,
         }
     }
@@ -585,7 +600,8 @@ pub fn needs_tool_retry(content: &str, user_message: &str) -> bool {
     // failure the user reported, where the reply described a task that was not
     // on the timeline at all. Questions are handled above, so a genuine "what
     // do I have tomorrow" answer is never retried.
-    if stated_plan_pattern().is_match(user_message) && claims_existing_schedule().is_match(content) {
+    if stated_plan_pattern().is_match(user_message) && claims_existing_schedule().is_match(content)
+    {
         return true;
     }
     action_keywords().is_match(user_message)
@@ -658,10 +674,8 @@ mod tests {
 
     #[test]
     fn tools_for_message_selects_the_family_it_hears() {
-        let watchlist_tools = tools_for_message(
-            true,
-            "mark severance as watched, that show was great",
-        );
+        let watchlist_tools =
+            tools_for_message(true, "mark severance as watched, that show was great");
         let watchlist = names_of(&watchlist_tools);
         assert!(watchlist.contains(&"list_watchlist"));
         assert!(watchlist.contains(&"update_watchlist_item"));
@@ -705,7 +719,10 @@ mod tests {
         // The whole point: a plain task turn must carry far less JSON than the
         // full set.
         let trimmed: usize = tools.iter().map(|t| t.to_string().len()).sum();
-        let full: usize = tools_for_user(true).iter().map(|t| t.to_string().len()).sum();
+        let full: usize = tools_for_user(true)
+            .iter()
+            .map(|t| t.to_string().len())
+            .sum();
         assert!(
             trimmed * 2 < full,
             "expected a large trim, got {trimmed} vs {full}"

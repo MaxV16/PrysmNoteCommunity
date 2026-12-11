@@ -85,7 +85,9 @@ pub fn user_cache_key(resource: &str, user_id: Uuid, parts: &[&str]) -> String {
 }
 
 fn memory_get(key: &str) -> Option<Value> {
-    let mut guard = memory().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = memory()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     match guard.get(key) {
         Some((expires, value)) if *expires > Instant::now() => Some(value.clone()),
         Some(_) => {
@@ -97,7 +99,9 @@ fn memory_get(key: &str) -> Option<Value> {
 }
 
 fn memory_set(key: &str, value: Value, ttl_secs: u64) {
-    let mut guard = memory().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = memory()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if guard.len() >= MEM_MAX {
         guard.clear();
     }
@@ -147,7 +151,9 @@ pub async fn cache_delete(redis: &RedisPool, keys: &[String]) {
             .await;
         return;
     }
-    let mut guard = memory().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = memory()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     for key in keys {
         guard.remove(key);
     }
@@ -184,7 +190,9 @@ pub async fn cache_delete_prefix(redis: &RedisPool, prefix: &str) {
         }
         return;
     }
-    let mut guard = memory().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = memory()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     guard.retain(|key, _| !key.starts_with(prefix));
 }
 
@@ -198,7 +206,10 @@ mod tests {
         let key = user_cache_key("tags", Uuid::nil(), &[]);
         assert!(cache_get(&pool, &key).await.is_none());
         cache_set(&pool, &key, &serde_json::json!([1, 2, 3]), 30).await;
-        assert_eq!(cache_get(&pool, &key).await, Some(serde_json::json!([1, 2, 3])));
+        assert_eq!(
+            cache_get(&pool, &key).await,
+            Some(serde_json::json!([1, 2, 3]))
+        );
         cache_delete(&pool, &[key.clone()]).await;
         assert!(cache_get(&pool, &key).await.is_none());
     }

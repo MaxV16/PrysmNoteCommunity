@@ -121,10 +121,9 @@ async fn get_provider_key(
     let decrypted = api_key::decrypt(&key, &state.settings.encryption_key)
         .map_err(|_| ApiError::Internal("could not decrypt the stored key".to_string()))?;
     let mut response = Json(json!({ "provider": provider, "api_key": decrypted })).into_response();
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store"),
-    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
 }
 
@@ -146,7 +145,9 @@ async fn save_key(
     )
     .await
     .map_err(|_| ApiError::Internal("could not encrypt the key".to_string()))?;
-    Ok(Json(json!({ "status": "saved", "provider": request.provider })))
+    Ok(Json(
+        json!({ "status": "saved", "provider": request.provider }),
+    ))
 }
 
 async fn sync_key(
@@ -167,7 +168,9 @@ async fn sync_key(
     )
     .await
     .map_err(|_| ApiError::Internal("could not encrypt the key".to_string()))?;
-    Ok(Json(json!({ "status": "synced", "provider": request.provider })))
+    Ok(Json(
+        json!({ "status": "synced", "provider": request.provider }),
+    ))
 }
 
 async fn test_key(
@@ -212,11 +215,7 @@ async fn test_key(
 
 /// Probe a models endpoint. Returns `{valid, error}` or a timeout/network error
 /// object (never a 5xx), mirroring the Python handler.
-async fn probe(
-    client: &reqwest::Client,
-    url: &str,
-    bearer: Option<&str>,
-) -> Result<Value, Value> {
+async fn probe(client: &reqwest::Client, url: &str, bearer: Option<&str>) -> Result<Value, Value> {
     let mut request = client.get(url).header("accept", "application/json");
     if let Some(token) = bearer {
         request = request.bearer_auth(token);
@@ -232,10 +231,14 @@ async fn probe(
         }
         Err(err) => {
             if err.is_timeout() {
-                Ok(json!({ "valid": false, "error": "Request timed out - check network connectivity" }))
+                Ok(
+                    json!({ "valid": false, "error": "Request timed out - check network connectivity" }),
+                )
             } else {
                 tracing::warn!(error = %err, "key test failed");
-                Ok(json!({ "valid": false, "error": "Could not validate the key - please try again" }))
+                Ok(
+                    json!({ "valid": false, "error": "Could not validate the key - please try again" }),
+                )
             }
         }
     }
@@ -247,8 +250,8 @@ async fn delete_key(
     Path(key_id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
-    let id = Uuid::parse_str(&key_id)
-        .map_err(|_| ApiError::NotFound("Key not found".to_string()))?;
+    let id =
+        Uuid::parse_str(&key_id).map_err(|_| ApiError::NotFound("Key not found".to_string()))?;
     if !api_key::delete(&state.pool, user.user_id, id)
         .await
         .map_err(db_error)?
@@ -278,7 +281,13 @@ mod tests {
         Some(AppState::lazy(settings))
     }
 
-    async fn call(app: axum::Router, method: &str, uri: &str, token: Option<&str>, body: Option<Value>) -> axum::response::Response {
+    async fn call(
+        app: axum::Router,
+        method: &str,
+        uri: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> axum::response::Response {
         let mut builder = Request::builder().method(method).uri(uri);
         if let Some(token) = token {
             builder = builder.header("authorization", format!("Bearer {token}"));
@@ -294,7 +303,9 @@ mod tests {
     }
 
     async fn body_json(response: axum::response::Response) -> Value {
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
@@ -326,14 +337,25 @@ mod tests {
         let saved = body_json(saved).await;
         assert_eq!(saved["status"], "saved");
 
-        let listed = body_json(call(app.clone(), "GET", "/api/keys", Some(&token), None).await).await;
+        let listed =
+            body_json(call(app.clone(), "GET", "/api/keys", Some(&token), None).await).await;
         assert_eq!(listed.as_array().unwrap().len(), 1);
         assert_eq!(listed[0]["provider"], "openai");
         assert_eq!(listed[0]["key_prefix"], "sk-test-");
 
-        let fetched = call(app.clone(), "GET", "/api/keys/openai/key", Some(&token), None).await;
+        let fetched = call(
+            app.clone(),
+            "GET",
+            "/api/keys/openai/key",
+            Some(&token),
+            None,
+        )
+        .await;
         assert_eq!(fetched.status(), StatusCode::OK);
-        assert_eq!(fetched.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
+        assert_eq!(
+            fetched.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
         let fetched = body_json(fetched).await;
         assert_eq!(fetched["api_key"], "sk-test-1234567890");
 
@@ -348,7 +370,14 @@ mod tests {
         .await;
         assert_eq!(deleted.status(), StatusCode::OK);
 
-        let missing = call(app.clone(), "GET", "/api/keys/openai/key", Some(&token), None).await;
+        let missing = call(
+            app.clone(),
+            "GET",
+            "/api/keys/openai/key",
+            Some(&token),
+            None,
+        )
+        .await;
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
         sql_query!("DELETE FROM users WHERE id = $1")

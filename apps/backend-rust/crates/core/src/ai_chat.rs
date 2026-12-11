@@ -137,10 +137,13 @@ pub(crate) fn resolve_chain(
 /// "self-hosted, no hosted model", which is a different answer from "you are on
 /// the free tier" and must not be reported as a plan problem.
 async fn hosted_prysmai_configured(state: &AppState) -> bool {
-    sql_query_scalar!(bool, "SELECT to_regclass('public.ee_subscriptions') IS NOT NULL")
-        .fetch_one(&state.pool)
-        .await
-        .unwrap_or(false)
+    sql_query_scalar!(
+        bool,
+        "SELECT to_regclass('public.ee_subscriptions') IS NOT NULL"
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or(false)
 }
 
 /// Resolve `(provider, api_key, chain)` for a chat request, mirroring Python

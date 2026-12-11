@@ -39,7 +39,10 @@ pub fn router() -> Router<AppState> {
 }
 
 /// GET /api/ai/entitlement
-async fn entitlement(headers: HeaderMap, State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+async fn entitlement(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
     let ent = ai_entitlement::check_allowance(&state.pool, user.user_id).await;
     Ok(Json(json!({
@@ -58,7 +61,9 @@ async fn list_sessions(
 ) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
     let sessions = ai_conversation::list_sessions(&mut *tx, user.user_id, SESSIONS_LIMIT)
         .await
         .map_err(db_error)?;
@@ -108,7 +113,9 @@ async fn get_conversation(
         return Ok(Json(json!([])));
     };
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
     let rows = ai_conversation::list_conversation(&mut *tx, user.user_id, session_uuid)
         .await
         .map_err(db_error)?;
@@ -136,7 +143,9 @@ async fn delete_session(
     let user = require_user(&state, &headers)?;
     if let Ok(session_uuid) = Uuid::parse_str(&session_id) {
         let mut tx = state.pool.begin().await.map_err(db_error)?;
-        db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+        db::set_rls_user(&mut *tx, user.user_id, "")
+            .await
+            .map_err(db_error)?;
         ai_conversation::delete_session(&mut *tx, user.user_id, session_uuid)
             .await
             .map_err(db_error)?;
@@ -155,7 +164,9 @@ async fn list_memories(
 ) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
     let memories = ai_memory::list_active(&mut *tx, user.user_id, MEMORIES_LIMIT)
         .await
         .map_err(db_error)?;
@@ -172,7 +183,9 @@ async fn delete_memory(
     let user = require_user(&state, &headers)?;
     let deleted = if let Ok(memory_uuid) = Uuid::parse_str(&memory_id) {
         let mut tx = state.pool.begin().await.map_err(db_error)?;
-        db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+        db::set_rls_user(&mut *tx, user.user_id, "")
+            .await
+            .map_err(db_error)?;
         let deleted = ai_memory::delete(&mut *tx, user.user_id, memory_uuid)
             .await
             .map_err(db_error)?;
@@ -243,7 +256,9 @@ mod tests {
             .unwrap();
         let response = app.clone().oneshot(request).await.unwrap();
         let status = response.status();
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         (status, value)
     }
@@ -257,8 +272,9 @@ mod tests {
         let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
             .await
             .unwrap();
-        let token = crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
-            .unwrap();
+        let token =
+            crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
+                .unwrap();
         let session = Uuid::new_v4();
 
         let mut conn = state.pool.acquire().await.unwrap();
@@ -350,8 +366,9 @@ mod tests {
         let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
             .await
             .unwrap();
-        let token = crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
-            .unwrap();
+        let token =
+            crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
+                .unwrap();
         let (status, body) = call(&app(&state), "GET", "/api/ai/entitlement", &token).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["mode"], "byok");

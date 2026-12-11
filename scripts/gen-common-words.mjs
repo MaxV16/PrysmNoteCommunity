@@ -125,7 +125,13 @@ const tsBody = [
 fs.writeFileSync(TS_OUT, `${tsBody}`);
 
 // --- Rust module (const slice of &str) ---
-const rustLines = [RUST_HEADER, "", "/// The dictionary word set.", "pub const COMMON_WORDS: &[&str] = &["];
+const rustLines = [
+  RUST_HEADER,
+  "",
+  "/// The dictionary word set.",
+  "#[rustfmt::skip]",
+  "pub const COMMON_WORDS: &[&str] = &[",
+];
 for (const line of wrapWords(words, 8)) {
   rustLines.push(`    ${line
     .split(" ")

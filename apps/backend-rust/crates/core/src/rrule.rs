@@ -579,7 +579,11 @@ mod tests {
 
     #[test]
     fn until_datetime_prefix_and_last_day() {
-        let dates = expand(date(2026, 1, 1), "RRULE:FREQ=DAILY;UNTIL=20260103T000000Z", 10);
+        let dates = expand(
+            date(2026, 1, 1),
+            "RRULE:FREQ=DAILY;UNTIL=20260103T000000Z",
+            10,
+        );
         assert_eq!(dates.len(), 3);
         let dates = expand(
             date(2026, 1, 1),

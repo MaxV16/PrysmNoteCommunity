@@ -30,9 +30,7 @@ macro_rules! sql_query_as {
         ::sqlx::query_as::<_, $ty>($sql)
     };
     ($ty:ty, $sql:expr $(,)?) => {
-        ::sqlx::query_as::<_, $ty>(::sqlx::AssertSqlSafe(
-            $crate::sql_macros::sql_text($sql),
-        ))
+        ::sqlx::query_as::<_, $ty>(::sqlx::AssertSqlSafe($crate::sql_macros::sql_text($sql)))
     };
 }
 
@@ -42,9 +40,7 @@ macro_rules! sql_query_scalar {
         ::sqlx::query_scalar::<_, $ty>($sql)
     };
     ($ty:ty, $sql:expr $(,)?) => {
-        ::sqlx::query_scalar::<_, $ty>(::sqlx::AssertSqlSafe(
-            $crate::sql_macros::sql_text($sql),
-        ))
+        ::sqlx::query_scalar::<_, $ty>(::sqlx::AssertSqlSafe($crate::sql_macros::sql_text($sql)))
     };
 }
 
@@ -54,9 +50,7 @@ macro_rules! sql_query_as_infer {
         ::sqlx::query_as($sql)
     };
     ($sql:expr $(,)?) => {
-        ::sqlx::query_as(::sqlx::AssertSqlSafe($crate::sql_macros::sql_text(
-            $sql,
-        )))
+        ::sqlx::query_as(::sqlx::AssertSqlSafe($crate::sql_macros::sql_text($sql)))
     };
 }
 
@@ -66,8 +60,6 @@ macro_rules! sql_query_scalar_infer {
         ::sqlx::query_scalar($sql)
     };
     ($sql:expr $(,)?) => {
-        ::sqlx::query_scalar(::sqlx::AssertSqlSafe($crate::sql_macros::sql_text(
-            $sql,
-        )))
+        ::sqlx::query_scalar(::sqlx::AssertSqlSafe($crate::sql_macros::sql_text($sql)))
     };
 }

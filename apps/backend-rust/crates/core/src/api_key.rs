@@ -74,7 +74,10 @@ pub async fn get_active_by_provider(
 }
 
 /// The user's first active key (used by embedding lookups).
-pub async fn get_active_for_user(pool: &PgPool, user_id: Uuid) -> Result<Option<ApiKey>, sqlx::Error> {
+pub async fn get_active_for_user(
+    pool: &PgPool,
+    user_id: Uuid,
+) -> Result<Option<ApiKey>, sqlx::Error> {
     let sql = format!(
         "SELECT {COLUMNS} FROM api_keys WHERE user_id = $1 AND is_active = true \
          ORDER BY created_at ASC LIMIT 1"
@@ -146,7 +149,8 @@ pub async fn upsert(
 
 /// Decrypt a stored key with the given encryption key.
 pub fn decrypt(key: &ApiKey, encryption_key: &str) -> Result<String, fernet::FernetError> {
-    let token = String::from_utf8(key.encrypted_key.clone()).map_err(|_| fernet::FernetError::InvalidToken)?;
+    let token = String::from_utf8(key.encrypted_key.clone())
+        .map_err(|_| fernet::FernetError::InvalidToken)?;
     let bytes = fernet::decrypt(encryption_key, &token)?;
     String::from_utf8(bytes).map_err(|_| fernet::FernetError::InvalidToken)
 }
@@ -182,25 +186,49 @@ mod tests {
         let user = crate::user::create_email_user(&pool, &email, "not-a-real-hash", None)
             .await
             .unwrap();
-        upsert(&pool, user.id, "openai", "sk-secret-value", TEST_ENCRYPTION_KEY)
-            .await
-            .unwrap();
+        upsert(
+            &pool,
+            user.id,
+            "openai",
+            "sk-secret-value",
+            TEST_ENCRYPTION_KEY,
+        )
+        .await
+        .unwrap();
         let stored = get_active_by_provider(&pool, user.id, "openai")
             .await
             .unwrap()
             .unwrap();
         assert_eq!(stored.key_prefix.as_deref(), Some("sk-secre"));
-        assert_eq!(decrypt(&stored, TEST_ENCRYPTION_KEY).unwrap(), "sk-secret-value");
+        assert_eq!(
+            decrypt(&stored, TEST_ENCRYPTION_KEY).unwrap(),
+            "sk-secret-value"
+        );
 
-        upsert(&pool, user.id, "openai", "sk-rotated-value", TEST_ENCRYPTION_KEY)
+        upsert(
+            &pool,
+            user.id,
+            "openai",
+            "sk-rotated-value",
+            TEST_ENCRYPTION_KEY,
+        )
+        .await
+        .unwrap();
+        let rotated = get_by_provider(&pool, user.id, "openai")
             .await
+            .unwrap()
             .unwrap();
-        let rotated = get_by_provider(&pool, user.id, "openai").await.unwrap().unwrap();
         assert_eq!(rotated.id, stored.id);
-        assert_eq!(decrypt(&rotated, TEST_ENCRYPTION_KEY).unwrap(), "sk-rotated-value");
+        assert_eq!(
+            decrypt(&rotated, TEST_ENCRYPTION_KEY).unwrap(),
+            "sk-rotated-value"
+        );
 
         assert!(delete(&pool, user.id, stored.id).await.unwrap());
-        assert!(get_by_provider(&pool, user.id, "openai").await.unwrap().is_none());
+        assert!(get_by_provider(&pool, user.id, "openai")
+            .await
+            .unwrap()
+            .is_none());
 
         sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)

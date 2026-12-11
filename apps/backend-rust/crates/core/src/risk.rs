@@ -71,18 +71,12 @@ impl RiskDecision {
 }
 
 /// Boxed future returned by the risk assessor (dynamic EE dispatch).
-pub type RiskFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<RiskDecision, ApiError>> + Send + 'a>>;
+pub type RiskFuture<'a> = Pin<Box<dyn Future<Output = Result<RiskDecision, ApiError>> + Send + 'a>>;
 
 /// Enterprise signup-risk assessor. The private build installs one; the
 /// community core installs none, so signups always pass.
 pub trait RiskAssessor: Send + Sync {
-    fn assess<'a>(
-        &'a self,
-        email: &'a str,
-        ip: &'a str,
-        profile: &'a Value,
-    ) -> RiskFuture<'a>;
+    fn assess<'a>(&'a self, email: &'a str, ip: &'a str, profile: &'a Value) -> RiskFuture<'a>;
 }
 
 static ASSESSOR: OnceLock<Box<dyn RiskAssessor>> = OnceLock::new();
@@ -145,7 +139,10 @@ mod tests {
         };
         let response = decision.block_response();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
-        assert_eq!(response.headers().get("x-risk-reference").unwrap(), "deadbeef");
+        assert_eq!(
+            response.headers().get("x-risk-reference").unwrap(),
+            "deadbeef"
+        );
     }
 
     #[tokio::test]

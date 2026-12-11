@@ -31,12 +31,18 @@ pub struct BackgroundLeader {
 impl BackgroundLeader {
     /// A non-leader handle.
     pub fn follower() -> Self {
-        Self { leader: false, conn: None }
+        Self {
+            leader: false,
+            conn: None,
+        }
     }
 
     /// A leader handle with no held connection (non-Postgres URLs / tests).
     fn leader_without_lock() -> Self {
-        Self { leader: true, conn: None }
+        Self {
+            leader: true,
+            conn: None,
+        }
     }
 
     /// Whether this process should run the shared background loops.
@@ -70,7 +76,10 @@ impl BackgroundLeader {
             .unwrap_or(false);
         if acquired {
             tracing::info!("acquired background-loop leadership (advisory lock)");
-            Self { leader: true, conn: Some(conn) }
+            Self {
+                leader: true,
+                conn: Some(conn),
+            }
         } else {
             tracing::info!("another worker owns background-loop leadership; HTTP only");
             let _ = conn.close().await;

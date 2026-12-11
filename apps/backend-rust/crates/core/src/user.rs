@@ -149,10 +149,14 @@ mod tests {
             Err(_) => return,
         };
         let email = format!("rust-test-{}@test.local", Uuid::new_v4());
-        let created =
-            super::create_email_user(&pool, &email, "$2b$12$placeholderplaceholderplaceholder", Some("Rust Test"))
-                .await
-                .expect("insert");
+        let created = super::create_email_user(
+            &pool,
+            &email,
+            "$2b$12$placeholderplaceholderplaceholder",
+            Some("Rust Test"),
+        )
+        .await
+        .expect("insert");
         assert_eq!(created.email, email);
         assert!(!created.email_verified);
         assert_eq!(created.token_version, 0);

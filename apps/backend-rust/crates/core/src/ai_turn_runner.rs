@@ -351,7 +351,10 @@ async fn begin_tx<'a>(
 
 async fn run_turn(state: AppState, job: Arc<TurnJob>) {
     let user_id = job.user_id;
-    let _cleanup = Cleanup { user_id, job: job.clone() };
+    let _cleanup = Cleanup {
+        user_id,
+        job: job.clone(),
+    };
 
     match run_turn_inner(&state, &job).await {
         Ok(()) => {}
@@ -386,8 +389,7 @@ async fn run_turn_inner(state: &AppState, job: &Arc<TurnJob>) -> Result<(), Runn
     // 1. Load the rolling summary + recalled memories.
     let (current_summary, memories) = {
         let mut tx = begin_tx(state, user_id).await?;
-        let summary =
-            ai_conversation::get_summary(&mut *tx, user_id, job.session_id).await?;
+        let summary = ai_conversation::get_summary(&mut *tx, user_id, job.session_id).await?;
         let memories =
             memory_service::retrieve_relevant_memories(&mut *tx, user_id, &job.user_message)
                 .await
@@ -683,8 +685,7 @@ Tell me the exact item and what you want changed and I will do it."
 Please try again or rephrase your request.",
         );
         if content.trim().is_empty() && job.applied().is_empty() {
-            if let Some(retried) =
-                retry_final_non_streaming(state, job, &client, &messages).await?
+            if let Some(retried) = retry_final_non_streaming(state, job, &client, &messages).await?
             {
                 if !retried.is_empty() {
                     fallback = retried;
@@ -903,7 +904,10 @@ async fn record_estimated_usage(
     }
     let input = estimate_tokens(messages, None);
     let completion = Value::Array(vec![json!({"role": "assistant", "content": streamed})]);
-    let output = estimate_tokens(completion.as_array().map(|v| v.as_slice()).unwrap_or(&[]), None);
+    let output = estimate_tokens(
+        completion.as_array().map(|v| v.as_slice()).unwrap_or(&[]),
+        None,
+    );
     let mut tx = begin_tx(state, job.user_id).await?;
     ai_entitlement::record_usage_conn(&mut *tx, job.user_id, "prysmai", input, output, 0).await?;
     tx.commit().await?;
@@ -946,7 +950,14 @@ pub async fn summarize_conversation(
         Some(s) if !s.is_empty() => format!("\nExisting summary:\n{s}"),
         _ => String::new(),
     };
-    let recent: Vec<&Value> = history.iter().rev().take(20).collect::<Vec<_>>().into_iter().rev().collect();
+    let recent: Vec<&Value> = history
+        .iter()
+        .rev()
+        .take(20)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
     let transcript = recent
         .iter()
         .filter(|m| {
@@ -1022,7 +1033,8 @@ pub async fn maybe_update_summary(
     match begin_tx(state, user_id).await {
         Ok(mut tx) => {
             let _ = ai_conversation::create_summary_if_missing(&mut *tx, user_id, session_id).await;
-            let _ = ai_conversation::update_summary(&mut *tx, user_id, session_id, &new_summary).await;
+            let _ =
+                ai_conversation::update_summary(&mut *tx, user_id, session_id, &new_summary).await;
             let _ = tx.commit().await;
         }
         Err(err) => tracing::debug!(error = %err, "summary update skipped"),
@@ -1045,9 +1057,13 @@ pub async fn maybe_extract_memories(
     if user_message.trim().is_empty() && sanitized_history.is_empty() {
         return;
     }
-    let facts =
-        memory_service::extract_memories(client, sanitized_history, user_message, assistant_content)
-            .await;
+    let facts = memory_service::extract_memories(
+        client,
+        sanitized_history,
+        user_message,
+        assistant_content,
+    )
+    .await;
     if facts.is_empty() {
         return;
     }
@@ -1282,14 +1298,18 @@ pub fn friendly_llm_error(err: &LlmError, provider: &str) -> String {
     };
     let lower = raw.to_lowercase();
 
-    if lower.contains("http 401") || lower.contains("unauthorized") || lower.contains("authentication") {
+    if lower.contains("http 401")
+        || lower.contains("unauthorized")
+        || lower.contains("authentication")
+    {
         // Hosted PrysmAI uses a server-side provider key the user never sees or
         // manages, so a 401 there is our configuration problem, not theirs.
         if provider == "prysmai" {
             return "PrysmAI is temporarily unavailable right now. Please try again later."
                 .to_string();
         }
-        return "Your AI API key was rejected by the provider. Check the key in Settings.".to_string();
+        return "Your AI API key was rejected by the provider. Check the key in Settings."
+            .to_string();
     }
     if lower.contains("http 429") || lower.contains("rate limit") {
         return "The AI provider is rate-limiting requests. Please wait a moment and try again."
@@ -1333,7 +1353,9 @@ mod tests {
     #[test]
     fn summarizes_created_and_completed_results() {
         assert_eq!(
-            summarize_tool_result(r#"{"created": true, "task": {"title": "Buy milk", "start_date": "2026-09-07"}}"#),
+            summarize_tool_result(
+                r#"{"created": true, "task": {"title": "Buy milk", "start_date": "2026-09-07"}}"#
+            ),
             Some("Added \"Buy milk\" (2026-09-07)".to_string())
         );
         assert_eq!(
@@ -1385,8 +1407,16 @@ mod tests {
 
     #[test]
     fn unmet_action_flags_hallucinated_plan_without_tools() {
-        assert!(unmet_action("Let me try deleting it", "delete the task", false));
-        assert!(!unmet_action("Let me try deleting it", "delete the task", true));
+        assert!(unmet_action(
+            "Let me try deleting it",
+            "delete the task",
+            false
+        ));
+        assert!(!unmet_action(
+            "Let me try deleting it",
+            "delete the task",
+            true
+        ));
         // Live regression: the hosted model claimed a reschedule with no tool
         // call, and the old verb list only covered create/delete family words.
         assert!(unmet_action(
@@ -1412,7 +1442,11 @@ mod tests {
             "mark rent as done",
             false
         ));
-        assert!(!unmet_action("It is sunny today", "what is the weather", false));
+        assert!(!unmet_action(
+            "It is sunny today",
+            "what is the weather",
+            false
+        ));
         assert!(!unmet_action("", "delete the task", false));
     }
 
@@ -1420,8 +1454,16 @@ mod tests {
     /// this is the "AI says it created the task but nothing was saved" bug.
     #[test]
     fn unmet_action_flags_success_narration_without_committed_action() {
-        assert!(unmet_action("I've created the task for you:", "create a task", false));
-        assert!(!unmet_action("I've created the task for you:", "create a task", true));
+        assert!(unmet_action(
+            "I've created the task for you:",
+            "create a task",
+            false
+        ));
+        assert!(!unmet_action(
+            "I've created the task for you:",
+            "create a task",
+            true
+        ));
     }
 
     #[test]
@@ -1495,9 +1537,12 @@ mod tests {
 
     #[test]
     fn friendly_errors_are_safe_and_actionable() {
-        let auth = LlmError::Response("HTTP 401: {\"error\":{\"message\":\"bad key\"}}".to_string());
+        let auth =
+            LlmError::Response("HTTP 401: {\"error\":{\"message\":\"bad key\"}}".to_string());
         assert!(friendly_llm_error(&auth, "openai").contains("rejected"));
-        let credits = LlmError::Response("HTTP 402: {\"error\":{\"message\":\"Insufficient Credits\"}}".to_string());
+        let credits = LlmError::Response(
+            "HTTP 402: {\"error\":{\"message\":\"Insufficient Credits\"}}".to_string(),
+        );
         assert!(friendly_llm_error(&credits, "openai").contains("out of credits"));
         assert!(friendly_llm_error(&credits, "prysmai").contains("PrysmAI token allowance"));
         let conn = LlmError::Request("timeout".to_string());

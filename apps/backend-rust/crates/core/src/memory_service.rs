@@ -45,7 +45,11 @@ implied by the raw chat history. Empty array if nothing durable is worth remembe
 
 /// Lowercase, collapse whitespace, and cap at 200 characters.
 fn normalize(text: &str) -> String {
-    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let collapsed = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
     collapsed.chars().take(200).collect()
 }
 
@@ -68,9 +72,7 @@ fn is_near_duplicate(existing: &[String], content: &str) -> bool {
         let intersection = words_a.intersection(&words_b).count() as f64;
         let union = words_a.union(&words_b).count().max(1) as f64;
         let overlap = intersection / union;
-        if overlap >= DUPLICATE_THRESHOLD
-            && words_a.len().min(words_b.len()) >= 3
-        {
+        if overlap >= DUPLICATE_THRESHOLD && words_a.len().min(words_b.len()) >= 3 {
             return true;
         }
     }
@@ -88,14 +90,28 @@ pub async fn extract_memories(
         return Vec::new();
     }
     let mut parts: Vec<String> = Vec::new();
-    let recent: Vec<&Value> = history.iter().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect();
+    let recent: Vec<&Value> = history
+        .iter()
+        .rev()
+        .take(6)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
     for message in recent {
         let role = message.get("role").and_then(|r| r.as_str()).unwrap_or("");
         if !matches!(role, "user" | "assistant" | "tool") {
             continue;
         }
-        let content = message.get("content").and_then(|c| c.as_str()).unwrap_or("");
-        parts.push(format!("{}: {}", role, content.chars().take(400).collect::<String>()));
+        let content = message
+            .get("content")
+            .and_then(|c| c.as_str())
+            .unwrap_or("");
+        parts.push(format!(
+            "{}: {}",
+            role,
+            content.chars().take(400).collect::<String>()
+        ));
     }
     parts.push(format!("user: {user_message}"));
     parts.push(format!("assistant: {assistant_content}"));
@@ -149,7 +165,10 @@ pub async fn extract_memories(
             .unwrap_or("context")
             .trim()
             .to_lowercase();
-        let category = if matches!(raw_category.as_str(), "task" | "preference" | "schedule" | "context") {
+        let category = if matches!(
+            raw_category.as_str(),
+            "task" | "preference" | "schedule" | "context"
+        ) {
             raw_category
         } else {
             "context".to_string()
@@ -180,12 +199,11 @@ async fn store_memories_inner(
     source_session_id: Option<Uuid>,
     memories: &[MemoryFact],
 ) -> Result<i64, sqlx::Error> {
-    let existing_rows = sql_query!(
-        "SELECT content FROM ai_memories WHERE user_id = $1 AND is_active = true",
-    )
-    .bind(user_id)
-    .fetch_all(&mut *conn)
-    .await?;
+    let existing_rows =
+        sql_query!("SELECT content FROM ai_memories WHERE user_id = $1 AND is_active = true",)
+            .bind(user_id)
+            .fetch_all(&mut *conn)
+            .await?;
     let mut existing: Vec<String> = existing_rows
         .iter()
         .map(|row| row.try_get::<String, _>("content").unwrap_or_default())
@@ -248,13 +266,20 @@ pub async fn retrieve_relevant_memories(
     for row in rows {
         let content: String = row.try_get("content")?;
         let normalized = normalize(&content);
-        let score = tokens.iter().filter(|t| normalized.contains(t.as_str())).count();
+        let score = tokens
+            .iter()
+            .filter(|t| normalized.contains(t.as_str()))
+            .count();
         if score > 0 {
             scored.push((score, content));
         }
     }
     scored.sort_by(|a, b| b.0.cmp(&a.0));
-    Ok(scored.into_iter().take(MEMORY_TOP_K).map(|(_, c)| c).collect())
+    Ok(scored
+        .into_iter()
+        .take(MEMORY_TOP_K)
+        .map(|(_, c)| c)
+        .collect())
 }
 
 #[cfg(test)]

@@ -544,7 +544,8 @@ async fn callback(
 
     let name = display_name(&identity.name, &email);
     let (user, created) =
-        match user::get_or_create_oauth_user(&state.pool, &email, name.as_deref(), &provider).await {
+        match user::get_or_create_oauth_user(&state.pool, &email, name.as_deref(), &provider).await
+        {
             Ok(user) => user,
             Err(_) => {
                 return redirect(
@@ -1082,7 +1083,10 @@ mod tests {
             user::get_or_create_oauth_user(&pool, &email, Some("Grace"), "github")
                 .await
                 .expect("second get_or_create");
-        assert!(!second_created, "a returning OAuth user is not a new signup");
+        assert!(
+            !second_created,
+            "a returning OAuth user is not a new signup"
+        );
         assert_eq!(second.id, first.id);
         assert_eq!(second.provider.as_deref(), Some("google"));
         assert!(second.email_verified);
@@ -1131,7 +1135,10 @@ mod tests {
         // nothing at all when pressed.
         assert!(html.contains(r#"<a id="handoff" class="primary" href="prysm://auth?code=abc123""#));
         assert!(html.contains(r#"<script src="/api/auth/oauth/handoff.js" defer></script>"#));
-        assert!(!html.contains("<script>\n"), "no inline script may be served");
+        assert!(
+            !html.contains("<script>\n"),
+            "no inline script may be served"
+        );
     }
 
     #[tokio::test]

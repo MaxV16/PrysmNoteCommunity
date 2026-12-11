@@ -97,7 +97,13 @@ mod tests {
         let messages = serde_json::json!([{"role": "user", "content": "hi"}]);
         let a = make_cache_key(user, "openai", "gpt-4o", &messages, None);
         let b = make_cache_key(user, "openai", "gpt-4o", &messages, None);
-        let c = make_cache_key(user, "openai", "gpt-4o", &messages, Some(&serde_json::json!([])));
+        let c = make_cache_key(
+            user,
+            "openai",
+            "gpt-4o",
+            &messages,
+            Some(&serde_json::json!([])),
+        );
         assert_eq!(a, b);
         assert_eq!(a.len(), 64);
         assert_ne!(a, c);

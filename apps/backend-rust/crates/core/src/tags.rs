@@ -94,7 +94,9 @@ fn tag_json(id: Uuid, name: &str, color: &Option<String>) -> Value {
 
 fn validate_name(name: &str) -> Result<(), ApiError> {
     if name.trim().is_empty() {
-        return Err(ApiError::Unprocessable("name must not be empty".to_string()));
+        return Err(ApiError::Unprocessable(
+            "name must not be empty".to_string(),
+        ));
     }
     if name.chars().count() > TAG_NAME_MAX {
         return Err(ApiError::Unprocessable(format!(
@@ -109,7 +111,8 @@ async fn task_is_owned_active(
     task_id: Uuid,
     user_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    Ok(sql_query_scalar!(i32, 
+    Ok(sql_query_scalar!(
+        i32,
         "SELECT 1 FROM tasks WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL",
     )
     .bind(task_id)
@@ -123,16 +126,15 @@ async fn task_is_owned_active(
 // Service functions
 // ---------------------------------------------------------------------------
 
-pub(crate) async fn svc_list_tags(
-    state: &AppState,
-    user_id: Uuid,
-) -> Result<Value, ApiError> {
+pub(crate) async fn svc_list_tags(state: &AppState, user_id: Uuid) -> Result<Value, ApiError> {
     let key = tags_cache_key(user_id);
     if let Some(cached) = crate::cache::cache_get(&state.cache, &key).await {
         return Ok(cached);
     }
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user_id, "")
+        .await
+        .map_err(db_error)?;
     let rows = sql_query!("SELECT id, name, color FROM tags WHERE user_id = $1")
         .bind(user_id)
         .fetch_all(&mut *tx)
@@ -162,7 +164,9 @@ pub(crate) async fn svc_create_tag(
 ) -> Result<Value, ApiError> {
     validate_name(&name)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user_id, "")
+        .await
+        .map_err(db_error)?;
     let row = sql_query!(
         "INSERT INTO tags (user_id, name, color) VALUES ($1, $2, $3) RETURNING id, name, color",
     )
@@ -202,7 +206,9 @@ pub(crate) async fn svc_add_tag_to_task(
     let name: String = name.chars().take(TAG_NAME_MAX).collect();
 
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user_id, "")
+        .await
+        .map_err(db_error)?;
     if !task_is_owned_active(&mut *tx, task_id, user_id)
         .await
         .map_err(db_error)?
@@ -210,12 +216,13 @@ pub(crate) async fn svc_add_tag_to_task(
         return Err(ApiError::NotFound("Task not found".to_string()));
     }
 
-    let existing_tag = sql_query!("SELECT id, name, color FROM tags WHERE user_id = $1 AND name = $2")
-        .bind(user_id)
-        .bind(&name)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_error)?;
+    let existing_tag =
+        sql_query!("SELECT id, name, color FROM tags WHERE user_id = $1 AND name = $2")
+            .bind(user_id)
+            .bind(&name)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_error)?;
     let tag = match existing_tag {
         Some(row) => tag_json(
             row.try_get("id").unwrap(),
@@ -241,13 +248,15 @@ pub(crate) async fn svc_add_tag_to_task(
     let tag_id = Uuid::parse_str(tag.get("id").and_then(|v| v.as_str()).unwrap_or(""))
         .map_err(|_| ApiError::Internal("invalid tag id".to_string()))?;
 
-    let existing_link =
-        sql_query_scalar!(i32, "SELECT 1 FROM task_tags WHERE task_id = $1 AND tag_id = $2")
-            .bind(task_id)
-            .bind(tag_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(db_error)?;
+    let existing_link = sql_query_scalar!(
+        i32,
+        "SELECT 1 FROM task_tags WHERE task_id = $1 AND tag_id = $2"
+    )
+    .bind(task_id)
+    .bind(tag_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_error)?;
     if existing_link.is_none() {
         sql_query!("INSERT INTO task_tags (task_id, tag_id) VALUES ($1, $2)")
             .bind(task_id)
@@ -284,7 +293,9 @@ async fn create_tag(
     Json(req): Json<CreateTagRequest>,
 ) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
-    Ok(Json(svc_create_tag(&state, user.user_id, req.name, req.color).await?))
+    Ok(Json(
+        svc_create_tag(&state, user.user_id, req.name, req.color).await?,
+    ))
 }
 
 async fn get_tag(
@@ -295,7 +306,9 @@ async fn get_tag(
     let user = require_user(&state, &headers)?;
     let tag_id = crate::task::require_uuid(&tag_id)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
     let row = sql_query!("SELECT id, name, color FROM tags WHERE id = $1 AND user_id = $2")
         .bind(tag_id)
         .bind(user.user_id)
@@ -326,7 +339,9 @@ async fn update_tag(
         validate_name(name)?;
     }
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
     let exists = sql_query_scalar!(i32, "SELECT 1 FROM tags WHERE id = $1 AND user_id = $2")
         .bind(tag_id)
         .bind(user.user_id)
@@ -381,7 +396,9 @@ async fn delete_tag(
     let user = require_user(&state, &headers)?;
     let tag_id = crate::task::require_uuid(&tag_id)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
     let result = sql_query!("DELETE FROM tags WHERE id = $1 AND user_id = $2")
         .bind(tag_id)
         .bind(user.user_id)
@@ -406,7 +423,9 @@ async fn assign_tag(
     let task_id = crate::task::require_uuid(&task_id)?;
     let tag_id = crate::task::require_uuid(&q.tag_id)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
     if !task_is_owned_active(&mut *tx, task_id, user.user_id)
         .await
         .map_err(db_error)?
@@ -422,13 +441,15 @@ async fn assign_tag(
     if tag_exists.is_none() {
         return Err(ApiError::NotFound("Tag not found".to_string()));
     }
-    let existing =
-        sql_query_scalar!(i32, "SELECT 1 FROM task_tags WHERE task_id = $1 AND tag_id = $2")
-            .bind(task_id)
-            .bind(tag_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(db_error)?;
+    let existing = sql_query_scalar!(
+        i32,
+        "SELECT 1 FROM task_tags WHERE task_id = $1 AND tag_id = $2"
+    )
+    .bind(task_id)
+    .bind(tag_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_error)?;
     if existing.is_some() {
         tx.commit().await.map_err(db_error)?;
         invalidate_tags(&state, user.user_id).await;
@@ -455,7 +476,9 @@ async fn remove_tag(
     let task_id = crate::task::require_uuid(&task_id)?;
     let tag_id = crate::task::require_uuid(&q.tag_id)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
     let result = sql_query!("DELETE FROM task_tags WHERE task_id = $1 AND tag_id = $2")
         .bind(task_id)
         .bind(tag_id)
@@ -478,7 +501,9 @@ async fn get_task_tags(
     let user = require_user(&state, &headers)?;
     let task_id = crate::task::require_uuid(&task_id)?;
     let mut tx = state.pool.begin().await.map_err(db_error)?;
-    db::set_rls_user(&mut *tx, user.user_id, "").await.map_err(db_error)?;
+    db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
     if !task_is_owned_active(&mut *tx, task_id, user.user_id)
         .await
         .map_err(db_error)?
@@ -564,13 +589,18 @@ mod tests {
             builder = builder.header("content-type", "application/json");
         }
         let request = builder
-            .body(body.map(|b| Body::from(b.to_string())).unwrap_or_else(Body::empty))
+            .body(
+                body.map(|b| Body::from(b.to_string()))
+                    .unwrap_or_else(Body::empty),
+            )
             .unwrap();
         app.oneshot(request).await.unwrap()
     }
 
     async fn body_json(res: axum::response::Response) -> Value {
-        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
@@ -583,8 +613,9 @@ mod tests {
         let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
             .await
             .unwrap();
-        let token = crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
-            .unwrap();
+        let token =
+            crate::jwt::encode_access(&state.settings.jwt_secret_key, &user.id.to_string(), 0)
+                .unwrap();
         let app = router()
             .merge(crate::tasks::router())
             .with_state(state.clone());
@@ -669,7 +700,14 @@ mod tests {
         )
         .await;
         assert_eq!(body_json(res).await["name"], "Critical");
-        let res = call(app.clone(), "DELETE", &format!("/api/tags/{tag_id}"), &token, None).await;
+        let res = call(
+            app.clone(),
+            "DELETE",
+            &format!("/api/tags/{tag_id}"),
+            &token,
+            None,
+        )
+        .await;
         assert_eq!(res.status(), StatusCode::OK);
 
         sql_query!("DELETE FROM users WHERE id = $1")

@@ -7,6 +7,7 @@
 //! GENERATED FILE - DO NOT EDIT BY HAND.
 
 /// The dictionary word set.
+#[rustfmt::skip]
 pub const COMMON_WORDS: &[&str] = &[
     "a", "abandon", "ability", "able", "about", "above", "abroad", "absolute",
     "absolutely", "academic", "accept", "acceptable", "access", "accident", "accommodation", "accompany",

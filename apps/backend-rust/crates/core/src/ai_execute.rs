@@ -621,7 +621,7 @@ async fn resolve_task_id(
     // and then the NEWEST task: people say "dentist" for the appointment they
     // just created, and resolving to a months-old namesake made every later
     // edit land on a task the user was not looking at.
-    let exact = sql_query_scalar!(Uuid, 
+    let exact = sql_query_scalar!(Uuid,
         "SELECT id FROM tasks WHERE user_id = $1 AND deleted_at IS NULL \
          AND parent_task_id IS NULL AND lower(title) = lower($2) \
          ORDER BY (title = $2) DESC, (recurrence_parent_id IS NOT NULL) ASC, created_at DESC LIMIT 1",
@@ -634,7 +634,7 @@ async fn resolve_task_id(
     if exact.is_some() {
         return Ok(exact);
     }
-    let exact = sql_query_scalar!(Uuid, 
+    let exact = sql_query_scalar!(Uuid,
         "SELECT id FROM tasks WHERE user_id = $1 AND deleted_at IS NULL \
          AND lower(title) = lower($2) \
          ORDER BY (title = $2) DESC, (recurrence_parent_id IS NOT NULL) ASC, created_at DESC LIMIT 1",

@@ -182,7 +182,7 @@ async fn create_link(
     {
         return Err(ApiError::NotFound("Target task not found".to_string()));
     }
-    let existing = sql_query_scalar!(i32, 
+    let existing = sql_query_scalar!(i32,
         "SELECT 1 FROM task_links WHERE user_id = $1 AND source_task_id = $2 AND target_task_id = $3",
     )
     .bind(user.user_id)
