@@ -34,3 +34,8 @@ openssl.workspace = true
 [dev-dependencies]
 tokio.workspace = true
 tower.workspace = true
+
+# Operator-only data reset. Never part of the server image build.
+[[bin]]
+name = "wipe-user"
+path = "src/bin/wipe_user.rs"

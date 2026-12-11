@@ -69,6 +69,7 @@ pub mod common_words;
 pub mod compat;
 pub mod config;
 pub mod cookies;
+pub mod data_wipe;
 pub mod db;
 pub mod email;
 pub mod embedding;
