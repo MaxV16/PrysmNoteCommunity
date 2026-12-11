@@ -30,6 +30,56 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 let pendingSsoNonce: string | null = null;
 
 /**
+ * The nonce must outlive the WebView, not just the JS context. Android may
+ * reclaim the app while the Custom Tab holds the Google consent screen, and the
+ * return deep link then cold-starts a fresh WebView where an in-memory nonce is
+ * gone; the flow would be rejected and the app would land back on the login
+ * page. Persist it with a bounded lifetime instead.
+ */
+const SSO_PENDING_KEY = "prysm.sso.pending";
+const SSO_PENDING_TTL_MS = 10 * 60 * 1000;
+
+function rememberSsoNonce(nonce: string): void {
+  pendingSsoNonce = nonce;
+  try {
+    window.localStorage.setItem(SSO_PENDING_KEY, JSON.stringify({ nonce, at: Date.now() }));
+  } catch {
+    // Storage blocked (private mode, quota): the in-memory copy still works for
+    // a warm WebView.
+  }
+}
+
+function forgetSsoNonce(): void {
+  pendingSsoNonce = null;
+  try {
+    window.localStorage.removeItem(SSO_PENDING_KEY);
+  } catch {
+    // Nothing to clear.
+  }
+}
+
+function readSsoNonce(): string | null {
+  if (pendingSsoNonce) return pendingSsoNonce;
+  try {
+    const raw = window.localStorage.getItem(SSO_PENDING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { nonce?: unknown; at?: unknown };
+    if (typeof parsed.nonce !== "string" || typeof parsed.at !== "number") {
+      forgetSsoNonce();
+      return null;
+    }
+    if (Date.now() - parsed.at > SSO_PENDING_TTL_MS) {
+      forgetSsoNonce();
+      return null;
+    }
+    pendingSsoNonce = parsed.nonce;
+    return parsed.nonce;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Login-CSRF guard for the integration-connect hand-off. A connect started in
  * the app opens the settings page in the system browser (Google blocks OAuth in
  * embedded webviews); when the provider round trip finishes there, that page
@@ -91,7 +141,11 @@ interface LocalNotificationsPlugin extends CapPlugin {
 interface CapBridge {
   isNativePlatform: () => boolean;
   Plugins: {
-    App: CapPlugin & { exitApp?: () => void };
+    App: CapPlugin & {
+      exitApp?: () => void;
+      /** URL that cold-started the app (Android/iOS deep link), if any. */
+      getLaunchUrl?: () => Promise<{ url?: string } | null>;
+    };
     Browser?: CapPlugin & {
       open?: (options: { url: string }) => Promise<void>;
       addListener?: (eventName: string, listener: (event: Record<string, unknown>) => void) => Promise<unknown>;
@@ -378,8 +432,8 @@ export async function openMobileSso(provider: "google" | "github"): Promise<bool
   const c = getCapBridge();
   const browser = c?.Plugins?.Browser;
   if (!c || !browser?.open) return false;
-  pendingSsoNonce = randomNonce();
-  const url = `${API_URL}/auth/oauth/${provider}/start?redirect=mobile&nonce=${encodeURIComponent(pendingSsoNonce)}`;
+  rememberSsoNonce(randomNonce());
+  const url = `${API_URL}/auth/oauth/${provider}/start?redirect=mobile&nonce=${encodeURIComponent(readSsoNonce() ?? "")}`;
   await browser.open({ url });
   return true;
 }
@@ -434,13 +488,29 @@ export function handleMobileUrl(url: string): void {
     if (!code) return;
     // Only accept the deep link for the flow this app started (login-CSRF).
     const nonce = parsed.searchParams.get("nonce") ?? "";
-    if (!pendingSsoNonce || nonce !== pendingSsoNonce) return;
-    pendingSsoNonce = null;
-    // Loading this inside the WebView sets the session cookies there, then
-    // 307s to the app root so the app is authenticated on resume.
-    window.location.href = `${window.location.origin}/api/auth/mobile/exchange?code=${encodeURIComponent(code)}`;
+    const expected = readSsoNonce();
+    if (!expected || nonce !== expected) return;
+    forgetSsoNonce();
+    void completeMobileExchange(code);
   } catch {
     // Malformed deep link - ignore so the app never throws on resume.
+  }
+}
+
+/**
+ * Redeem the one-time code inside the WebView so the session cookies land in
+ * the app's own cookie jar (a Custom Tab has the browser's). A failed exchange
+ * shows the login error instead of raw JSON, because the code can expire while
+ * the user is still in the browser.
+ */
+async function completeMobileExchange(code: string): Promise<void> {
+  const url = `${window.location.origin}/api/auth/mobile/exchange?code=${encodeURIComponent(code)}`;
+  try {
+    const res = await fetch(url, { credentials: "same-origin", redirect: "follow" });
+    if (!res.ok) throw new Error(`exchange ${res.status}`);
+    window.location.replace("/");
+  } catch {
+    window.location.replace("/login?error=sso_failed");
   }
 }
 
@@ -457,6 +527,22 @@ export function initCapbridge(): void {
   void c.Plugins.App.addListener("appUrlOpen", (event) => {
     handleMobileUrl(String(event?.url ?? ""));
   });
+
+  // A return deep link that cold-starts the app (the OS reclaimed the WebView
+  // while the browser was open) never fires `appUrlOpen`; the launch URL is the
+  // only copy. Read it after the listener is wired so a warm hand-off wins.
+  const launchUrl = c.Plugins.App.getLaunchUrl;
+  if (launchUrl) {
+    void launchUrl
+      .call(c.Plugins.App)
+      .then((result) => {
+        const url = result?.url;
+        if (url) handleMobileUrl(url);
+      })
+      .catch(() => {
+        // No launch URL on this platform/version.
+      });
+  }
 
   // Tapping an OS reminder opens its task. The payload id rides in `extra`, so
   // a notification for a task outside the loaded timeline window still resolves.

@@ -5,6 +5,7 @@ import {
   initCapbridge,
   nativeNotificationsSupported,
   openMobileIntegrationConnect,
+  openMobileSso,
   reconcileNativeReminders,
   reminderNotificationId,
   scheduleNativeReminder,
@@ -75,6 +76,77 @@ describe("mobile integration connect hand-off", () => {
     await openMobileIntegrationConnect("github", "https://prysmnote.com/settings?tab=integrations");
     handleMobileUrl("com.prysmnote.app://integration/callback?provider=github&nonce=wrong");
     expect(location.href).toBe("https://prysmnote.com/settings?tab=integrations");
+  });
+});
+
+describe("mobile SSO hand-off", () => {
+  function stubLocation() {
+    const location = {
+      origin: "https://prysmnote.com",
+      href: "https://prysmnote.com/login",
+      replace: vi.fn(),
+    };
+    vi.stubGlobal("location", location);
+    return location;
+  }
+
+  it("ignores an SSO code that this app never asked for", () => {
+    const location = stubLocation();
+    handleMobileUrl("com.prysmnote.app://oauth/client?code=abc123&nonce=not-mine");
+    expect(location.replace).not.toHaveBeenCalled();
+  });
+
+  it("redeems the code in the WebView when the nonce matches", async () => {
+    const open = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("Capacitor", nativeCapacitor(open));
+    const location = stubLocation();
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await openMobileSso("google")).toBe(true);
+    const nonce = new URL((open.mock.calls[0][0] as { url: string }).url).searchParams.get("nonce");
+    handleMobileUrl(`com.prysmnote.app://oauth/client?code=abc123&nonce=${nonce}`);
+
+    await vi.waitFor(() => expect(location.replace).toHaveBeenCalledWith("/"));
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/auth/mobile/exchange?code=abc123"),
+      expect.objectContaining({ credentials: "same-origin" }),
+    );
+  });
+
+  it("shows the login error when the code has expired", async () => {
+    const open = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("Capacitor", nativeCapacitor(open));
+    const location = stubLocation();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 400 }));
+
+    await openMobileSso("google");
+    const nonce = new URL((open.mock.calls[0][0] as { url: string }).url).searchParams.get("nonce");
+    handleMobileUrl(`com.prysmnote.app://oauth/client?code=expired&nonce=${nonce}`);
+
+    await vi.waitFor(() => expect(location.replace).toHaveBeenCalledWith("/login?error=sso_failed"));
+  });
+
+  it("reads the launch URL so a cold start still finishes the sign-in", async () => {
+    const getLaunchUrl = vi.fn().mockResolvedValue({
+      url: "com.prysmnote.app://oauth/client?code=cold&nonce=launch-nonce",
+    });
+    vi.stubGlobal("Capacitor", {
+      isNativePlatform: () => true,
+      Plugins: {
+        App: { addListener: vi.fn().mockResolvedValue(undefined), getLaunchUrl },
+        Browser: { open: vi.fn().mockResolvedValue(undefined) },
+      },
+    });
+    stubLocation();
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal("fetch", fetchMock);
+
+    initCapbridge();
+
+    await vi.waitFor(() => expect(getLaunchUrl).toHaveBeenCalled());
+    // No pending flow was started, so the launch URL must not be redeemed.
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
