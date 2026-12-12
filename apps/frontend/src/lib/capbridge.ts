@@ -22,6 +22,23 @@ import type { Task } from "@/types/task";
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
 /**
+ * Turn an API path into an absolute URL.
+ *
+ * Production bakes `NEXT_PUBLIC_API_URL=/api`, which is fine for `fetch` and for
+ * `window.location`, but the Capacitor Browser plugin hands the string straight
+ * to an Android `Intent`. A scheme-less `/api/...` cannot be opened, the plugin
+ * rejects, and the sign-in button does nothing at all. Resolve it against the
+ * WebView origin instead so the Custom Tab always gets `https://...`.
+ */
+function absoluteApiUrl(path: string): string {
+  const base = API_URL.trim().replace(/\/$/, "");
+  if (/^https?:\/\//i.test(base)) return `${base}${path}`;
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const sameOrigin = base.startsWith("/") ? base : `/${base}`;
+  return `${origin}${sameOrigin}${path}`;
+}
+
+/**
  * Login-CSRF guard: the nonce for the SSO flow this app started. The backend
  * echoes it on the `com.prysmnote.app://` deep link and we reject any link that
  * does not carry it, so a stray/malicious deep link cannot sign the app into an
@@ -432,9 +449,20 @@ export async function openMobileSso(provider: "google" | "github"): Promise<bool
   const c = getCapBridge();
   const browser = c?.Plugins?.Browser;
   if (!c || !browser?.open) return false;
-  rememberSsoNonce(randomNonce());
-  const url = `${API_URL}/auth/oauth/${provider}/start?redirect=mobile&nonce=${encodeURIComponent(readSsoNonce() ?? "")}`;
-  await browser.open({ url });
+  const nonce = randomNonce();
+  rememberSsoNonce(nonce);
+  const url = absoluteApiUrl(
+    `/auth/oauth/${provider}/start?redirect=mobile&nonce=${encodeURIComponent(nonce)}`
+  );
+  try {
+    await browser.open({ url });
+  } catch {
+    // The plugin rejected the URL (or no browser app accepted it). Drop the
+    // pending nonce and report failure so the caller runs the plain redirect
+    // instead of leaving the button dead.
+    forgetSsoNonce();
+    return false;
+  }
   return true;
 }
 

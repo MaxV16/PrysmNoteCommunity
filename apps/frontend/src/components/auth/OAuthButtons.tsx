@@ -11,8 +11,13 @@ async function startSso(provider: "google" | "github") {
   // provider in the system browser and finish via a one-time-code deep link
   // (Capacitor) or an Electron deep link. In a plain browser/PWA both are
   // no-ops and the normal redirect runs.
-  if (await openDesktopSso(provider)) return;
-  if (await openMobileSso(provider)) return;
+  try {
+    if (await openDesktopSso(provider)) return;
+    if (await openMobileSso(provider)) return;
+  } catch {
+    // A shell that cannot open its system browser must not leave the button
+    // dead: fall through to the plain in-app redirect below.
+  }
   // Carry the same-site destination (e.g. an MCP authorize request) through the
   // provider round-trip; the backend stores it in a short-lived cookie and
   // returns the browser there after sign-in.

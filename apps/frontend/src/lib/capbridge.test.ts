@@ -114,6 +114,31 @@ describe("mobile SSO hand-off", () => {
     );
   });
 
+  it("opens an absolute URL when the API base is a same-origin path", async () => {
+    // Production bakes NEXT_PUBLIC_API_URL=/api; the Custom Tab intent needs an
+    // absolute URL or Android rejects it and the button does nothing.
+    vi.resetModules();
+    vi.stubEnv("NEXT_PUBLIC_API_URL", "/api");
+    const mod = await import("./capbridge");
+    const open = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("Capacitor", nativeCapacitor(open));
+    stubLocation();
+
+    expect(await mod.openMobileSso("github")).toBe(true);
+    const url = (open.mock.calls[0][0] as { url: string }).url;
+    expect(url.startsWith("https://prysmnote.com/api/auth/oauth/github/start?")).toBe(true);
+    expect(url).toContain("redirect=mobile");
+    expect(url).toMatch(/nonce=[A-Za-z0-9_-]+/);
+  });
+
+  it("falls back instead of hanging when the native browser rejects the URL", async () => {
+    const open = vi.fn().mockRejectedValue(new Error("invalid url"));
+    vi.stubGlobal("Capacitor", nativeCapacitor(open));
+    stubLocation();
+
+    expect(await openMobileSso("google")).toBe(false);
+  });
+
   it("shows the login error when the code has expired", async () => {
     const open = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("Capacitor", nativeCapacitor(open));
