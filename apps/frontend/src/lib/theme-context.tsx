@@ -4,6 +4,7 @@ import { createContext, useContext, useState, useEffect, useCallback, useMemo, t
 import type { ThemeName, ThemeColors, BackgroundPreset, CustomTheme } from "@/types/theme";
 import { THEMES, FONT_PRESETS, BACKGROUND_PRESETS, DEFAULT_THEME, DEFAULT_FONT } from "@/types/theme";
 import { computeVarChanges, parseThemeDocument, type ThemeParseResult } from "@/lib/theme-import";
+import { syncNativeChrome } from "@/lib/native-chrome";
 
 const CUSTOM_THEME_KEY = "prysm-custom-theme";
 const FONT_KEY = "prysm-font";
@@ -84,6 +85,9 @@ function applyThemeColors(colors: ThemeColors, extra?: Record<string, string>) {
     }
   }
   if (extra) applyExtras(extra);
+  // The Android shell paints the status and navigation strips with the
+  // WebView background; keep it on the theme's base colour.
+  syncNativeChrome(getComputedStyle(root).getPropertyValue("--bg-base") || colors.base);
 }
 
 // Apply an arbitrary token map in one O(keys) pass, removing tokens that the
