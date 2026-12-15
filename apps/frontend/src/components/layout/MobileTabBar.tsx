@@ -11,6 +11,8 @@ interface MobileTabBarProps {
   view: WorkspaceView;
   onSelectView: (v: WorkspaceView) => void;
   onOpenAi: () => void;
+  /** Called before opening the More sheet so any open mobile overlay closes. */
+  onOpenMore?: () => void;
   /** True while the AI drawer is open, so its tab shows the active state. */
   aiOpen?: boolean;
   showFinance: boolean;
@@ -38,7 +40,7 @@ function TabButton({
       onClick={onClick}
       aria-label={label}
       aria-current={active ? "page" : undefined}
-      className="pointer-coarse:min-h-11 flex min-w-0 flex-1 basis-0 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1 transition-colors"
+      className="pointer-coarse:min-h-11 flex min-w-0 flex-1 basis-0 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1 transition-colors active:bg-hover/60"
     >
       <span
         className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
@@ -142,7 +144,7 @@ const WORKSPACE_VIEWS: PanelView[] = [
  * Watchlist) live behind the More sheet and appear only when their module is
  * enabled. The Capture slot is the prominent mic entry to the voice diary.
  */
-export function MobileTabBar({ view, aiOpen, onSelectView, onOpenAi, showFinance, showWatchlist, showHabits, showQuadrant, showFocus, showCountdown, showVault }: MobileTabBarProps) {
+export function MobileTabBar({ view, aiOpen, onSelectView, onOpenAi, onOpenMore, showFinance, showWatchlist, showHabits, showQuadrant, showFocus, showCountdown, showVault }: MobileTabBarProps) {
   const router = useRouter();
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -168,20 +170,39 @@ export function MobileTabBar({ view, aiOpen, onSelectView, onOpenAi, showFinance
     <>
       <nav
         data-testid="mobile-tab-bar"
-        className="flex shrink-0 items-center gap-1 border-t border-border bg-surface pl-safe pr-safe px-2 pt-1.5 pb-safe"
+        className="flex shrink-0 touch-manipulation items-center gap-1 border-t border-border bg-surface px-2 pt-1.5"
+        style={{
+          paddingLeft: "max(env(safe-area-inset-left), 0.5rem)",
+          paddingRight: "max(env(safe-area-inset-right), 0.5rem)",
+          paddingBottom: "max(env(safe-area-inset-bottom), 0px)",
+        }}
         aria-label="Primary"
       >
         <TabButton
           label="Today"
-          active={view === "timeline"}
-          onClick={() => onSelectView("timeline")}
+          active={view === "timeline" && !aiOpen && !moreOpen}
+          onClick={() => {
+            setMoreOpen(false);
+            onSelectView("timeline");
+          }}
           icon={ICONS.today}
         />
-        <TabButton label="Chat" active={Boolean(aiOpen)} onClick={onOpenAi} icon={ICONS.chat} />
+        <TabButton
+          label="Chat"
+          active={Boolean(aiOpen) && !moreOpen}
+          onClick={() => {
+            setMoreOpen(false);
+            onOpenAi();
+          }}
+          icon={ICONS.chat}
+        />
         <TabButton
           label="More"
-          active={workspaceActive}
-          onClick={() => setMoreOpen(true)}
+          active={(workspaceActive || moreOpen) && !aiOpen}
+          onClick={() => {
+            onOpenMore?.();
+            setMoreOpen(true);
+          }}
           icon={ICONS.more}
         />
       </nav>

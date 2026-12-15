@@ -393,6 +393,25 @@ fn require_user(state: &AppState, headers: &HeaderMap) -> Result<AuthUser, ApiEr
     auth::authenticate(&state.settings.jwt_secret_key, &token)
 }
 
+/// Read-only helper that accepts either a browser session JWT or a Personal
+/// Access Token. Home-screen widgets run outside the WebView, so they carry a
+/// PAT created in Settings > AI Connect instead of an access cookie.
+async fn require_user_read(state: &AppState, headers: &HeaderMap) -> Result<AuthUser, ApiError> {
+    let token = auth::token_from_headers(headers)
+        .ok_or_else(|| ApiError::Unauthorized("Not authenticated".to_string()))?;
+    if token.starts_with(crate::api_token::TOKEN_PREFIX) {
+        match crate::api_token::lookup_token_system(state, &token).await {
+            Ok(Some(row)) => Ok(AuthUser {
+                user_id: row.user_id,
+                token_version: 0,
+            }),
+            _ => Err(ApiError::Unauthorized("Not authenticated".to_string())),
+        }
+    } else {
+        auth::authenticate(&state.settings.jwt_secret_key, &token)
+    }
+}
+
 fn parse_date_field(value: Option<&str>) -> Result<Option<NaiveDate>, ApiError> {
     match value {
         None => Ok(None),
@@ -1951,7 +1970,7 @@ async fn date_range(
     headers: HeaderMap,
     Query(params): Query<RangeQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let user = require_user(&state, &headers)?;
+    let user = require_user_read(&state, &headers).await?;
     let (Some(from), Some(to)) = (
         task::parse_date(params.date_from.as_deref()),
         task::parse_date(params.date_to.as_deref()),
@@ -2006,6 +2025,8 @@ async fn date_range(
                 "priority": t.priority,
                 "start_date": t.start_date.map(|d| d.to_string()),
                 "due_date": t.due_date.map(|d| d.to_string()),
+                "start_time": t.start_time.map(|t| t.format("%H:%M").to_string()),
+                "end_time": t.end_time.map(|t| t.format("%H:%M").to_string()),
             })
         })
         .collect();
@@ -2018,7 +2039,7 @@ async fn upcoming_deadlines(
     headers: HeaderMap,
     Query(params): Query<UpcomingQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let user = require_user(&state, &headers)?;
+    let user = require_user_read(&state, &headers).await?;
     let days = params.days_ahead.unwrap_or(7).max(0);
     let mut tx = state.pool.begin().await.map_err(db_error)?;
     db::set_rls_user(&mut *tx, user.user_id, "")
@@ -2052,6 +2073,8 @@ async fn upcoming_deadlines(
                 "priority": t.priority,
                 "due_date": t.due_date.map(|d| d.to_string()),
                 "start_date": t.start_date.map(|d| d.to_string()),
+                "start_time": t.start_time.map(|t| t.format("%H:%M").to_string()),
+                "end_time": t.end_time.map(|t| t.format("%H:%M").to_string()),
             })
         })
         .collect();

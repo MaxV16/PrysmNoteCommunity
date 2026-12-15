@@ -207,6 +207,8 @@ export function TaskForm({ onSubmit, onCancel, initial, defaultDate, defaultStat
   const lists = useAppStore((s) => s.lists);
   const activeListId = useAppStore((s) => s.activeListId);
   const [title, setTitle] = useState(initial?.title || "");
+  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const titleRef = useRef<HTMLInputElement | null>(null);
   const [description, setDescription] = useState(initial?.description || "");
   const descriptionRef = useRef<HTMLTextAreaElement | null>(null);
   const [descriptionUploading, setDescriptionUploading] = useState(false);
@@ -295,11 +297,17 @@ export function TaskForm({ onSubmit, onCancel, initial, defaultDate, defaultStat
     description.length > TASK_DESCRIPTION_MAX
       ? `Description is ${description.length - TASK_DESCRIPTION_MAX} characters over the limit`
       : null;
+  const missingTitle = !title.trim();
+  const showMissingTitle = submitAttempted && missingTitle;
   const validationError = dateError ?? timeError ?? titleError ?? descriptionError;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    setSubmitAttempted(true);
+    if (missingTitle) {
+      titleRef.current?.focus();
+      return;
+    }
     // An image upload that is still resolving must land before the form saves.
     if (descriptionUploading) return;
     if (validationError) return;
@@ -351,13 +359,32 @@ export function TaskForm({ onSubmit, onCancel, initial, defaultDate, defaultStat
     >
       {/* The title is the page: no label, no field chrome. */}
       <input
+        ref={titleRef}
         type="text"
         value={title}
-        onChange={(e) => setTitle(e.target.value)}
+        onChange={(e) => {
+          setTitle(e.target.value);
+          if (e.target.value.trim()) setSubmitAttempted(false);
+        }}
         placeholder="What needs to be done?"
-        className="w-full border-0 bg-transparent px-0 text-[22px] font-semibold leading-tight text-primary outline-none placeholder:font-normal placeholder:text-secondary sm:text-[26px]"
+        aria-label="Task title"
+        aria-invalid={showMissingTitle || !!titleError}
+        aria-describedby={showMissingTitle ? "task-title-error" : undefined}
+        className={`w-full border-0 bg-transparent px-0 text-[22px] font-semibold leading-tight text-primary outline-none placeholder:font-normal placeholder:text-secondary sm:text-[26px] ${
+          showMissingTitle || titleError ? "text-danger" : ""
+        }`}
         autoFocus
       />
+      {showMissingTitle && (
+        <p
+          id="task-title-error"
+          role="alert"
+          className="-mt-2 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs font-medium text-danger"
+        >
+          Title is missing - add a title to continue.
+        </p>
+      )}
+      {titleError && <p role="alert" className="-mt-2 text-xs text-danger">{titleError}</p>}
       <CharLimitHint value={title} max={TASK_TITLE_MAX} className="-mt-3" />
 
       {/* The description sits on the panel like notes under a heading, separated
@@ -425,8 +452,9 @@ export function TaskForm({ onSubmit, onCancel, initial, defaultDate, defaultStat
         />
         <PriorityPicker value={priority} onChange={setPriority} />
       </div>
-      {dateError && <p className="-mt-1 text-xs text-danger">{dateError}</p>}
-      {timeError && <p className="-mt-1 text-xs text-danger">{timeError}</p>}
+      {dateError && <p role="alert" className="-mt-1 text-xs text-danger">{dateError}</p>}
+      {timeError && <p role="alert" className="-mt-1 text-xs text-danger">{timeError}</p>}
+      {descriptionError && <p role="alert" className="-mt-1 text-xs text-danger">{descriptionError}</p>}
 
       <div className="border-t border-border/60 pt-3">
         <TaskReminderFields

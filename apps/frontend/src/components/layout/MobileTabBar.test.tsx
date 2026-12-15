@@ -90,4 +90,40 @@ describe("MobileTabBar", () => {
     await user.click(screen.getByText("Chat"));
     expect(onOpenAi).toHaveBeenCalled();
   });
+
+  it("closes an open Chat overlay before opening More", async () => {
+    const user = userEvent.setup();
+    const onOpenMore = vi.fn();
+    renderBar({ view: "timeline", aiOpen: true, onOpenMore });
+    await user.click(screen.getByRole("button", { name: "More" }));
+    expect(onOpenMore).toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("keeps only one destination active at a time", () => {
+    const { rerender } = renderBar({ view: "timeline", aiOpen: false });
+    const today = () => screen.getByRole("button", { name: "Today" });
+    const chat = () => screen.getByRole("button", { name: "Chat" });
+    const more = () => screen.getByRole("button", { name: "More" });
+    expect(today().getAttribute("aria-current")).toBe("page");
+    expect(chat().getAttribute("aria-current")).toBeNull();
+
+    rerender(
+      <MobileTabBar
+        view="timeline"
+        aiOpen
+        onSelectView={vi.fn()}
+        onOpenAi={vi.fn()}
+        showFinance={false}
+        showWatchlist={false}
+        showHabits={false}
+        showQuadrant={false}
+        showFocus={false}
+        showCountdown={false}
+      />
+    );
+    expect(today().getAttribute("aria-current")).toBeNull();
+    expect(chat().getAttribute("aria-current")).toBe("page");
+    expect(more().getAttribute("aria-current")).toBeNull();
+  });
 });

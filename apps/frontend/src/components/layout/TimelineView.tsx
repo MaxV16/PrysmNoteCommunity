@@ -1871,7 +1871,7 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
 
   {/* Mobile batch action bar (select mode on the timeline) */}
       {selectionMode && selectedCount > 0 && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+3rem)] z-40 flex justify-center px-4">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar-h,0px)+0.75rem)] z-40 flex justify-center px-4 md:bottom-4">
           <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-3 rounded-full border border-border bg-surface px-4 py-2 shadow-lg">
             <span className="text-xs font-medium text-secondary">{selectedCount} selected</span>
             {batchExtra}
@@ -1918,7 +1918,7 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
           aria-label="New task"
           data-testid="new-task-fab"
           title="New task"
-          className="pointer-coarse:h-14 pointer-coarse:w-14 gradient-bg fixed bottom-[calc(env(safe-area-inset-bottom)+3rem)] right-4 z-40 flex h-14 w-14 shrink-0 items-center justify-center rounded-[22px] text-[var(--on-gradient)] shadow-lg transition-transform hover:brightness-110 md:bottom-6 md:right-6"
+          className="pointer-coarse:h-14 pointer-coarse:w-14 gradient-bg fixed bottom-[calc(var(--tabbar-h,0px)+0.75rem)] right-4 z-40 flex h-14 w-14 shrink-0 items-center justify-center rounded-[22px] text-[var(--on-gradient)] shadow-lg transition-transform hover:brightness-110 md:bottom-6 md:right-6"
         >
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
             <line x1="12" y1="5" x2="12" y2="19" />

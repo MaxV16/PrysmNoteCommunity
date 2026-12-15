@@ -251,7 +251,12 @@ export function AppShell() {
 
   const handleSelectView = (v: WorkspaceView) => {
     setView(v);
-    if (smallScreen) setSidebarOpen(false);
+    if (smallScreen) {
+      setSidebarOpen(false);
+      // The phone tab bar has one active destination at a time: leaving Chat for
+      // Today or a workspace must close the Chat overlay as well.
+      setAiOpen(false);
+    }
   };
 
   // Mobile drawers: opening one closes the other so the overlays never collide.
@@ -368,7 +373,7 @@ export function AppShell() {
     <div
       data-app-shell
       data-glass-canvas
-      className="flex h-dvh max-h-dvh w-screen flex-col overflow-hidden bg-base"
+      className="flex h-dvh max-h-dvh w-screen flex-col overflow-hidden bg-base pt-safe"
       style={{ "--tabbar-h": `${tabBarHeight}px` } as React.CSSProperties}
     >
       <div className="flex min-h-0 min-w-0 flex-1">
@@ -485,7 +490,8 @@ export function AppShell() {
             view={view}
             aiOpen={aiOpen}
             onSelectView={handleSelectView}
-            onOpenAi={openAi}
+            onOpenAi={toggleAi}
+            onOpenMore={() => setAiOpen(false)}
             showFinance={financeOn}
             showWatchlist={watchlistOn}
             showHabits={habitsOn}
@@ -513,7 +519,7 @@ export function AppShell() {
         <div
           role="status"
           data-testid="notification-toast"
-              className="pointer-events-none fixed bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] right-4 z-[9999] slide-up rounded-xl border border-border bg-elevated px-3.5 py-2 text-xs font-medium text-primary shadow-lg sm:bottom-4"
+              className="pointer-events-none fixed bottom-[calc(var(--tabbar-h,0px)+0.75rem)] right-4 z-[9999] slide-up rounded-xl border border-border bg-elevated px-3.5 py-2 text-xs font-medium text-primary shadow-lg md:bottom-4"
         >
           {notifToast}
         </div>

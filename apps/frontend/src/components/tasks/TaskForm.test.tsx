@@ -167,7 +167,7 @@ describe("TaskForm", () => {
     );
   });
 
-  it("submit does nothing for empty title", () => {
+  it("shows a red missing-field alert and does not submit for empty title", () => {
     const onSubmit = vi.fn();
     render(<TaskForm onSubmit={onSubmit} onCancel={vi.fn()} />);
 
@@ -175,6 +175,18 @@ describe("TaskForm", () => {
     fireEvent.click(submitBtn);
 
     expect(onSubmit).not.toHaveBeenCalled();
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toMatch(/title is missing/i);
+    expect(alert.className).toContain("text-danger");
+    expect(screen.getByPlaceholderText("What needs to be done?").getAttribute("aria-invalid")).toBe("true");
+
+    // Typing a title clears the alert, and the next submit succeeds.
+    fireEvent.change(screen.getByPlaceholderText("What needs to be done?"), {
+      target: { value: "Now has a title" },
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(submitBtn);
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ title: "Now has a title" }));
   });
 
   it("editing a task pre-selects its existing tags", () => {
