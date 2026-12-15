@@ -868,7 +868,7 @@ export default function SettingsPage() {
   const getKeyByProvider = (provider: string) => keys.find((k) => k.provider === provider);
 
   return (
-    <div className="flex min-h-dvh bg-base">
+    <div className="flex min-h-dvh bg-base pt-safe pb-safe">
       {/* Mobile settings nav: slide-in drawer under md (content keeps full width) */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-40 md:hidden">
@@ -877,7 +877,7 @@ export default function SettingsPage() {
             aria-hidden
             onClick={() => setMobileNavOpen(false)}
           />
-          <div className="absolute inset-y-0 left-0 flex w-64 flex-col border-r border-border bg-surface slide-in-left">
+          <div className="absolute inset-y-0 left-0 flex w-64 flex-col border-r border-border bg-surface pt-safe pb-safe pl-safe slide-in-left">
             <SettingsNav
               activeTab={activeTab}
               onSelectTab={selectTab}

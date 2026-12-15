@@ -72,6 +72,25 @@ fn require_user(state: &AppState, headers: &HeaderMap) -> Result<AuthUser, ApiEr
     auth::authenticate(&state.settings.jwt_secret_key, &token)
 }
 
+/// Habit widget endpoints accept either the browser session JWT or a Personal
+/// Access Token created in Settings > AI Connect, same as the task read
+/// endpoints used by the calendar/agenda widgets.
+async fn require_user_or_pat(state: &AppState, headers: &HeaderMap) -> Result<AuthUser, ApiError> {
+    let token = auth::token_from_headers(headers)
+        .ok_or_else(|| ApiError::Unauthorized("Not authenticated".to_string()))?;
+    if token.starts_with(crate::api_token::TOKEN_PREFIX) {
+        match crate::api_token::lookup_token_system(state, &token).await {
+            Ok(Some(row)) => Ok(AuthUser {
+                user_id: row.user_id,
+                token_version: 0,
+            }),
+            _ => Err(ApiError::Unauthorized("Not authenticated".to_string())),
+        }
+    } else {
+        auth::authenticate(&state.settings.jwt_secret_key, &token)
+    }
+}
+
 fn compute_streak(completion_dates: &[NaiveDate]) -> i64 {
     if completion_dates.is_empty() {
         return 0;
@@ -201,7 +220,7 @@ async fn list_habits(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let user = require_user(&state, &headers)?;
+    let user = require_user_or_pat(&state, &headers).await?;
     Ok(Json(svc_list_habits(&state, user.user_id).await?))
 }
 
@@ -457,7 +476,7 @@ async fn toggle_log(
     headers: HeaderMap,
     Path(habit_id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let user = require_user(&state, &headers)?;
+    let user = require_user_or_pat(&state, &headers).await?;
     let id = require_uuid(&habit_id)?;
     Ok(Json(svc_toggle_habit_log(&state, user.user_id, id).await?))
 }

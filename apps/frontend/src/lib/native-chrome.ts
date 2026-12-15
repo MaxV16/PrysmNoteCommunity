@@ -8,11 +8,40 @@
  * `PrysmChrome.setBaseColor` for the web app to keep those strips in the
  * current theme instead of a fixed brand black.
  */
-type ChromeBridge = { setBaseColor?: (hex: string) => void };
+type ChromeBridge = {
+  setBaseColor?: (hex: string) => void;
+  consumeAction?: () => string;
+  setWebReady?: () => void;
+};
+
+export const NATIVE_PENDING_ACTION_KEY = "prysm.native.pendingAction";
 
 function chromeBridge(): ChromeBridge | undefined {
   if (typeof window === "undefined") return undefined;
   return (window as unknown as { PrysmChrome?: ChromeBridge }).PrysmChrome;
+}
+
+/** Reads and clears a shortcut action queued by an Android home-screen widget. */
+export function consumeNativeAction(): string | null {
+  const bridge = chromeBridge();
+  if (!bridge || typeof bridge.consumeAction !== "function") return null;
+  try {
+    const action = bridge.consumeAction();
+    return typeof action === "string" && action.trim() ? action.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Tells the Android shell the web listener is ready for warm widget actions. */
+export function markNativeWebReady(): void {
+  const bridge = chromeBridge();
+  if (!bridge || typeof bridge.setWebReady !== "function") return;
+  try {
+    bridge.setWebReady();
+  } catch {
+    // A dead WebView bridge must never break startup.
+  }
 }
 
 export function syncNativeChrome(color: string): void {

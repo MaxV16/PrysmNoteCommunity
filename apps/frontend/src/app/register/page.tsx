@@ -102,7 +102,7 @@ export default function RegisterPage() {
 
   if (registered) {
     return (
-      <div className="relative flex min-h-dvh items-center justify-center bg-base p-4">
+      <div className="relative flex min-h-dvh items-center justify-center bg-base p-safe overflow-y-auto">
         <AuthThemeToggle />
         <div className="w-full max-w-sm scale-in">
           <div className="card p-8 relative overflow-hidden text-center">
@@ -145,7 +145,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="relative flex min-h-dvh items-center justify-center bg-base p-4">
+    <div className="relative flex min-h-dvh items-center justify-center bg-base p-safe overflow-y-auto">
       <AuthThemeToggle />
       <div className="w-full max-w-sm scale-in">
         <div className="card p-8 relative overflow-hidden">

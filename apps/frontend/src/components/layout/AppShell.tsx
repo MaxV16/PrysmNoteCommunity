@@ -65,6 +65,7 @@ import { refreshTasksPreservingWindow } from "@/hooks/useTasks";
 import { registerBackHandler } from "@/lib/back-nav";
 import { useFilterPersistence } from "@/hooks/useFilterPersistence";
 import { ensureServiceWorker } from "@/lib/service-worker";
+import { consumeNativeAction, NATIVE_PENDING_ACTION_KEY } from "@/lib/native-chrome";
 
 // The chat panel pulls in react-markdown + a large tool/voice surface; keep it
 // out of the initial workspace bundle and load it only when the user opens it.
@@ -159,6 +160,7 @@ export function AppShell() {
   const activeListId = useAppStore((s) => s.activeListId);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [pendingNewTask, setPendingNewTask] = useState(false);
   const [view, setView] = useState<WorkspaceView>("timeline");
   const [viewMode, setViewMode] = useState<TimelineViewMode>(() => {
     // Synchronous localStorage read (no async flash); the TimelineView fallback
@@ -304,6 +306,77 @@ export function AppShell() {
     window.addEventListener("prysm-open-ai", openAi);
     return () => window.removeEventListener("prysm-open-ai", openAi);
   }, []);
+
+  // Android home-screen shortcut widget / quick actions. The native shell
+  // queues an action and the root CapbridgeInit routes it here (or stores it
+  // across navigation from another route).
+  const runNativeAction = useCallback((action: string | null | undefined) => {
+    if (!action) return;
+    if (action === "new-task") {
+      setSidebarOpen(false);
+      setAiOpen(false);
+      setView("timeline");
+      setPendingNewTask(true);
+      return;
+    }
+    if (action === "chat") {
+      setSidebarOpen(false);
+      setAiOpen(true);
+      return;
+    }
+    if (action === "capture") {
+      if (window.location.pathname !== "/capture") window.location.assign("/capture");
+      return;
+    }
+    if (action === "today") {
+      setSidebarOpen(false);
+      setAiOpen(false);
+      setView("timeline");
+    }
+  }, []);
+
+  useEffect(() => {
+    const clearStoredAction = () => {
+      try {
+        sessionStorage.removeItem(NATIVE_PENDING_ACTION_KEY);
+      } catch {
+        // Storage blocked; nothing to clear.
+      }
+    };
+    const onUiAction = (e: Event) => {
+      const detail = (e as CustomEvent<string | { action?: string }>).detail;
+      const action = typeof detail === "string" ? detail : detail?.action;
+      clearStoredAction();
+      runNativeAction(action);
+    };
+    window.addEventListener("prysm-ui-action", onUiAction);
+    const direct = consumeNativeAction();
+    if (direct) {
+      runNativeAction(direct);
+    } else {
+      try {
+        const stored = sessionStorage.getItem(NATIVE_PENDING_ACTION_KEY);
+        if (stored) {
+          clearStoredAction();
+          runNativeAction(stored);
+        }
+      } catch {
+        // Storage blocked; only direct native actions work.
+      }
+    }
+    return () => window.removeEventListener("prysm-ui-action", onUiAction);
+  }, [runNativeAction]);
+
+  // A shortcut can ask for a new task from another workspace; wait until the
+  // timeline is actually mounted before firing its open-form event.
+  useEffect(() => {
+    if (!pendingNewTask || view !== "timeline") return;
+    const timer = window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent("prysm-new-task"));
+      setPendingNewTask(false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [pendingNewTask, view]);
 
   // EE features (e.g. Start Focus from a task menu) can request a workspace
   // switch over a window event instead of coupling to AppShell state directly.
