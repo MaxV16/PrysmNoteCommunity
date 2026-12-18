@@ -365,6 +365,14 @@
             "type": "string",
             "description": "YYYY-MM-DD"
           },
+          "new_start_time": {
+            "type": "string",
+            "description": "HH:MM 24h clock time to set (e.g. 10:00 for 10am). Use whenever the user names a new clock time."
+          },
+          "new_end_time": {
+            "type": "string",
+            "description": "HH:MM 24h clock time to set as the end time"
+          },
           "reason": {
             "type": "string",
             "description": "reason for rescheduling"

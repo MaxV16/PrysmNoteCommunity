@@ -2104,6 +2104,16 @@ async fn tool_reschedule_task(state: &AppState, user_id: Uuid, args: &Value) -> 
     let raw = args.get("task_id").cloned().unwrap_or(Value::Null);
     let new_start = arg_str(args, "new_start_date");
     let new_due = arg_str(args, "new_due_date");
+    let start_time_raw = arg_str(args, "new_start_time");
+    let end_time_raw = arg_str(args, "new_end_time");
+    let new_start_time = parse_time_arg(start_time_raw);
+    let new_end_time = parse_time_arg(end_time_raw);
+    if start_time_raw.is_some() && new_start_time.is_none() {
+        return ok_obj(json!({ "error": "new_start_time must be a clock time such as 10:00 or 10am" }));
+    }
+    if end_time_raw.is_some() && new_end_time.is_none() {
+        return ok_obj(json!({ "error": "new_end_time must be a clock time such as 11:00 or 11am" }));
+    }
     let reason = arg_str(args, "reason").unwrap_or("").to_string();
 
     let mut tx = begin(state, user_id).await?;
@@ -2123,6 +2133,12 @@ async fn tool_reschedule_task(state: &AppState, user_id: Uuid, args: &Value) -> 
     }
     if new_due.is_some() {
         t.due_date = parse_date_arg(new_due);
+    }
+    if new_start_time.is_some() {
+        t.start_time = new_start_time;
+    }
+    if new_end_time.is_some() {
+        t.end_time = new_end_time;
     }
     tasks::persist_task(&mut *tx, &t).await.map_err(db_err)?;
 
@@ -2162,6 +2178,8 @@ async fn tool_reschedule_task(state: &AppState, user_id: Uuid, args: &Value) -> 
         "task_id": task_id.to_string(),
         "new_start_date": t.start_date.map(|d| d.to_string()),
         "new_due_date": t.due_date.map(|d| d.to_string()),
+        "new_start_time": t.start_time.map(|v| v.format("%H:%M").to_string()),
+        "new_end_time": t.end_time.map(|v| v.format("%H:%M").to_string()),
         "reason": reason,
         "conflicts": conflict_info,
     }))
