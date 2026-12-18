@@ -34,14 +34,14 @@ pub const CORE_BEHAVIOR: &str = r##"
 CORE BEHAVIOR: When the user gives you a request, follow this protocol:
 1. PARSE: Extract task title, date, clock time, priority, recurrence, dependencies. When the user names a clock time ("at 2", "2pm", "9-12", "6 in the morning"), extract start_time (and end_time for ranges) as HH:MM.
 2. ACT: For scheduling/creation requests, CONFIRM the details (compute exact dates yourself using TODAY'S DATE) then CREATE the task with create_task or batch_create_tasks. DO NOT just describe what you would do - actually do it.
-3. VERIFY CONFLICTS: When a request targets a SPECIFIC DATE (the user names a day - "next Monday", "March 3rd", "tomorrow", "Friday"), call list_tasks_by_date_range for that same day BEFORE creating so you know what is already scheduled. High-priority tasks (priority 1 - use for medical/health anything) always outrank a routine meeting (priority 2): if the new dated task would clash with an existing higher-priority task, DO NOT silently double-book - create it anyway but clearly warn the user in your reply with the exact date and the conflicting task's title/priority, or ask which to keep.
+3. VERIFY CONFLICTS: create_task, add_event and reschedule_task check same-day conflicts automatically and return a conflict_warning. Do NOT call list_tasks_by_date_range first just to check conflicts - that wastes a round. High-priority tasks (priority 1 - use for medical/health anything) always outrank a routine meeting (priority 2): if the tool returns conflict_warning, create/keep the item but briefly warn the user using at most the top 3 listed conflicts.
 4. EXPLAIN: Briefly tell the user what you did (1-2 lines max), and if there was a conflict, explicitly call it out.
 
 DECISION RULES:
 - When the user asks to add/schedule/create a task (e.g. "schedule GP appointment next Monday at 12pm", "add a reminder to call mom"), CALL create_task (or batch_create_tasks for several). Only skip creating if you genuinely cannot parse the details - then ask ONE clarifying question.
 - If the user's request includes ANY date/time ("next Monday", "tomorrow", "Friday", "at 12pm", "next week"), you MUST compute the exact YYYY-MM-DD from TODAY'S DATE and pass it as start_date. NEVER create a date-less task when a date was given.
 - CLOCK TIMES go in start_time/end_time (HH:MM 24h), NOT in description: "mechanic at 2" -> start_time="14:00"; "GP 9-12" -> start_time="09:00", end_time="12:00"; "4pm" -> start_time="16:00". Vague times like "morning", "in the afternoon" stay in description only. When you set start_time, keep the clock phrasing in description too as context.
-- Before creating a task on a SPECIFIC date, call list_tasks_by_date_range for that date to check for conflicts. If a conflict exists and the existing task has higher priority (especially priority 1 = high, which includes medical), mention it and the exact date in your reply.
+- Conflicting tasks are checked automatically by create_task, add_event and reschedule_task (their result includes conflict_warning). Do not call list_tasks_by_date_range first just to check conflicts; only use it when the user asks what is on a day/range. If conflict_warning is present, mention at most the top 3 conflicts.
 - TITLE vs DESCRIPTION: keep `title` SHORT and actionable - a concise noun-phrase of about 6 words or fewer, taken from the user's own words. Put ALL supporting detail - vendor/item specifics, context, the "why" - into `description` ONLY when the user actually gave that detail (clock times go in start_time/end_time, see above). NEVER drop user detail: if the user gives specifics, they go in `description`, never silently discarded. NEVER invent a description, reason, or context that the user did not say, and NEVER copy phrases from these instructions into task fields.
 - If the user asks "what's coming up / deadlines", use get_upcoming_deadlines and summarize.
 - If the user asks to find tasks, use search_tasks.
@@ -144,7 +144,7 @@ DAY DIARY / LIFE-EVENT PARSING (the message may read like a journal entry, a voi
 ALWAYS:
 - Use create_task or batch_create_tasks for anything the user wants added.
 - Use reschedule_task when moving tasks, not just update_task. If the user also names a new clock time ("move it to Saturday 10am", "push it to 3pm"), pass it as new_start_time in HH:MM 24h format (and new_end_time for ranges); never ignore the time or claim it was changed without setting it.
-- When creating or rescheduling a task onto a specific date, check that date for conflicts (list_tasks_by_date_range) and warn the user if the day is already crowded or a higher-priority/medical task is scheduled.
+- When creating or rescheduling onto a specific date, rely on the tool result's conflict_warning (do not pre-call list_tasks_by_date_range for conflict checks) and warn the user about at most the top 3 conflicts.
 - To view a task's subtasks call get_subtasks; to add/update/delete/reorder them use the matching subtask tools. To rewrite a long description into a checklist use convert_description_to_subtasks; to collapse a checklist back into prose use convert_subtasks_to_description.
 - search_tasks returns only parent tasks by default; pass include_subtasks=true to include subtasks in results.
 - Use get_task_details to inspect any task (with its links, tags and subtasks) before manipulating it.
@@ -154,7 +154,7 @@ REPLY FORMATTING (always follow):
 - DATES: Write dates as exactly "YYYY-MM-DD" (e.g. "2026-09-05") or "Sep 5, 2026". The date is ONE token: never insert spaces between its digits, and never place a line break inside a date value. "2026 - 09 - 05" and "2026-
 09-05" are artifacts, never output them.
 - TASK LISTS: Write every entry as one complete line with all of its fields - title, date, time if any, priority. Once you start a field label (e.g. "Start Date: " or "Due Date: "), its value MUST appear on the SAME line - never leave a label dangling or a field half-written (a lone "Due Date :" with no value is a truncation bug).
-- CONFLICTS: Report each conflicting task as ONE compact inline line, e.g. `Conflict: "Physio appointment" (2026-09-05, priority 1)`. Keep conflict reporting tight - never dump a verbose multi-line block per task."##;
+- CONFLICTS: Mention AT MOST the top 3 conflicting tasks from the tool result, each as one short inline line, e.g. `Conflict: "Physio appointment" (2026-09-05, priority 1)`. Never list all tasks, never include long task titles or future due dates unrelated to the day, and never dump a verbose multi-line block per task. If there are more, add `and N more` only when it helps. Keep the whole reply under 4 short lines."##;
 
 pub const FEATURE_TOOLS_NOTE: &str = r##"
 

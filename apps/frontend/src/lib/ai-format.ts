@@ -537,7 +537,7 @@ export function normalizeAssistantMarkdown(text: string): string {
         return line;
       }
       if (inFence) return line;
-      let s = line;
+      let s = line.replace(/[\u2010\u2011\u2012\u2212\uFE63\uFF0D]/g, "-");
       // Space before punctuation: "e .g ." -> "e.g.", "daily ," -> "daily,".
       // "]" and "}" are excluded so GFM checkboxes "[ ]" stay intact.
       s = s.replace(/[ \t]+([,.;:?!>)])/g, "$1");

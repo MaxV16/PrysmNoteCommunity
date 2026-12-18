@@ -332,7 +332,7 @@
     "type": "function",
     "function": {
       "name": "detect_conflicts",
-      "description": "Detect scheduling conflicts for a dated task with priority information. Priority 1 (high/medical/health) always outranks lower-priority tasks. Lower priority numbers are MORE important (1=high, 2=medium, 3=low). Use this to check whether a task clashes with existing higher-priority tasks before finalizing a schedule and to surface clashes in your reply.",
+      "description": "Detect scheduling conflicts for a dated task with priority information. Priority 1 (high/medical/health) always outranks lower-priority tasks. Lower priority numbers are MORE important (1=high, 2=medium, 3=low). Use only when the user explicitly asks whether a task clashes or about conflicts; create_task, add_event and reschedule_task already return same-day conflict warnings automatically. Results list at most the top 3 conflicts.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -523,7 +523,7 @@
     "type": "function",
     "function": {
       "name": "add_event",
-      "description": "Record a dated commitment or life event from a day diary, voice note, or free-form narrative (an appointment, meeting, booking, purchase like 'I bought tickets on Ticketmaster', a party, travel, a goal, an errand, etc.). Resolve EVERY relative date mentioned ('the 25th', 'next week', 'this Friday', 'tomorrow', 'next month') to an exact YYYY-MM-DD using TODAY'S DATE before calling, and ALWAYS pass start_date. When the user gives a clock time ('at 2', '6pm', '9-12'), pass start_time (and end_time for ranges) as HH:MM. Put ALL remaining context - location/venue, vendor or source (e.g. Ticketmaster, a store), people involved, and the why - into description. Use this ONLY for scheduling additions; for cancellations/backing out of something use cancel_task_by_keywords. When the user narrates a whole day with several events, call add_event once per discrete commitment (you may batch by issuing several calls in one turn).",
+      "description": "Record a dated commitment or life event from a day diary, voice note, or free-form narrative (an appointment, meeting, booking, purchase like 'I bought tickets on Ticketmaster', a party, travel, a goal, an errand, etc.). Resolve EVERY relative date mentioned ('the 25th', 'next week', 'this Friday', 'tomorrow', 'next month') to an exact YYYY-MM-DD using TODAY'S DATE before calling, and ALWAYS pass start_date. When the user gives a clock time ('at 2', '6pm', '9-12'), pass start_time (and end_time for ranges) as HH:MM. Put only context the user actually said (location/venue, vendor or source, people, why) into description; never invent details. Use this ONLY for scheduling additions; for cancellations/backing out of something use cancel_task_by_keywords. When the user narrates a whole day with several events, call add_event once per discrete commitment (you may batch by issuing several calls in one turn).",
       "parameters": {
         "type": "object",
         "properties": {

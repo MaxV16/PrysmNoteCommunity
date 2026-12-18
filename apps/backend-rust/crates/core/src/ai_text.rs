@@ -838,7 +838,13 @@ fn split_merged_words(line: &str) -> String {
 /// digit/ordinal/clock joins, delimiter spacing, hyphen fragments and word
 /// repairs.
 fn clean_line(line: &str) -> String {
-    let mut line = line.to_string();
+    let mut line: String = line
+        .chars()
+        .map(|c| match c {
+            '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2212}' | '\u{FE63}' | '\u{FF0D}' => '-',
+            other => other,
+        })
+        .collect();
 
     {
         static RE: OnceLock<Regex> = OnceLock::new();

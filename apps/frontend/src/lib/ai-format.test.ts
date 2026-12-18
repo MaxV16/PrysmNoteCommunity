@@ -327,6 +327,9 @@ describe("stripTextToolCalls", () => {
       normalizeAssistantMarkdown("Added\u00A0task\u200B  \u2014 done\r\nnext")
     ).toBe("Added task - done\nnext");
     expect(normalizeAssistantMarkdown("a    b\t\tc  ")).toBe("a b c");
+    expect(normalizeAssistantMarkdown("Due 2027\u201106\u201106 and 2027\u201106\u201107")).toBe(
+      "Due 2027-06-06 and 2027-06-07"
+    );
     const fenced = "```\nfoo\u2014bar   baz\n```";
     expect(normalizeAssistantMarkdown(fenced)).toBe(fenced);
   });

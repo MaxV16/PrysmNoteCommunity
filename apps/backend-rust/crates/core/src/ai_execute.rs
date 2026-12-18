@@ -1180,6 +1180,18 @@ fn build_create_request(
     }
 }
 
+/// Keep conflict warnings short and readable for the model and the user:
+/// conflict queries cap at the top 3 same-day overlaps, and long titles are trimmed.
+fn conflict_title(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.chars().count() <= 60 {
+        return trimmed.to_string();
+    }
+    let mut out: String = trimmed.chars().take(57).collect();
+    out.push_str("...");
+    out
+}
+
 async fn create_task_conflicts(
     state: &AppState,
     user_id: Uuid,
@@ -1196,7 +1208,7 @@ async fn create_task_conflicts(
          AND (start_date IS NOT NULL OR due_date IS NOT NULL) \
          AND COALESCE(start_date, due_date) <= $4 \
          AND COALESCE(due_date, start_date) >= $3 \
-         ORDER BY priority ASC, COALESCE(start_date, due_date) LIMIT 10",
+         ORDER BY priority ASC, COALESCE(start_date, due_date) LIMIT 3",
     )
     .bind(user_id)
     .bind(task_id)
@@ -1213,9 +1225,10 @@ async fn create_task_conflicts(
             continue;
         }
         let prio: i16 = r.try_get("priority").map_err(db_err)?;
+        let raw_title: String = r.try_get("title").map_err(db_err)?;
         out.push(json!({
             "id": id.to_string(),
-            "title": r.try_get::<String, _>("title").map_err(db_err)?,
+            "title": conflict_title(&raw_title),
             "priority": prio,
             "start_date": r.try_get::<Option<NaiveDate>, _>("start_date").map_err(db_err)?.map(|d| d.to_string()),
             "due_date": r.try_get::<Option<NaiveDate>, _>("due_date").map_err(db_err)?.map(|d| d.to_string()),
@@ -1307,7 +1320,7 @@ async fn tool_create_task(state: &AppState, user_id: Uuid, args: &Value) -> Tool
         if !conflicts.is_empty() {
             created_payload["conflict_warning"] = json!({
                 "conflict_count": conflicts.len(),
-                "message": "This task overlaps existing task(s) on the same day. If a conflicting task has HIGHER priority (priority 1 = high, which includes medical/health), you MUST warn the user in your reply with the date and conflicting title(s).",
+                "message": "This task overlaps existing task(s) on the same day. Mention at most these top 3 conflicts, one compact line each, e.g. `Conflict: \"Dentist\" (2026-12-19, priority 1)`. Do not list more or use verbose multi-line blocks.",
                 "conflicts": conflicts,
             });
         }
@@ -2036,10 +2049,9 @@ async fn tool_detect_conflicts(state: &AppState, user_id: Uuid, args: &Value) ->
         "SELECT id, title, priority, start_date, due_date FROM tasks \
          WHERE user_id = $1 AND id <> $2 AND deleted_at IS NULL \
          AND status::text NOT IN ('done', 'cancelled') \
-         AND ((start_date <= $4 AND due_date >= $3) \
-              OR (start_date <= $4 AND due_date IS NULL) \
-              OR (due_date >= $3 AND start_date IS NULL)) \
-         ORDER BY priority ASC",
+         AND COALESCE(start_date, due_date) <= $4 \
+         AND COALESCE(due_date, start_date) >= $3 \
+         ORDER BY priority ASC, COALESCE(start_date, due_date) LIMIT 3",
     )
     .bind(user_id)
     .bind(task_id)
@@ -2056,7 +2068,8 @@ async fn tool_detect_conflicts(state: &AppState, user_id: Uuid, args: &Value) ->
     for r in &rows {
         let id: Uuid = r.get("id");
         let prio: i16 = r.get("priority");
-        let title: String = r.get("title");
+        let raw_title: String = r.get("title");
+        let title = conflict_title(&raw_title);
         conflicts.push(json!({
             "id": id.to_string(),
             "title": title,
@@ -2148,7 +2161,9 @@ async fn tool_reschedule_task(state: &AppState, user_id: Uuid, args: &Value) -> 
             "SELECT id, title, priority FROM tasks \
              WHERE user_id = $1 AND id <> $2 AND deleted_at IS NULL \
              AND status::text NOT IN ('done', 'cancelled') \
-             AND (start_date <= $4 AND due_date >= $3)",
+             AND COALESCE(start_date, due_date) <= $4 \
+             AND COALESCE(due_date, start_date) >= $3 \
+             ORDER BY priority ASC, COALESCE(start_date, due_date) LIMIT 3",
         )
         .bind(user_id)
         .bind(task_id)
@@ -2420,11 +2435,9 @@ async fn tool_add_event(state: &AppState, user_id: Uuid, args: &Value) -> ToolRe
             "SELECT id, title, priority, start_date FROM tasks \
              WHERE user_id = $1 AND id <> $2 AND deleted_at IS NULL \
              AND status::text NOT IN ('done', 'cancelled') \
-             AND (start_date = $3 OR due_date = $4 \
-                  OR (start_date <= $4 AND due_date >= $3) \
-                  OR (start_date <= $4 AND due_date IS NULL) \
-                  OR (due_date >= $3 AND start_date IS NULL)) \
-             ORDER BY priority ASC LIMIT 10",
+             AND COALESCE(start_date, due_date) <= $4 \
+             AND COALESCE(due_date, start_date) >= $3 \
+             ORDER BY priority ASC, COALESCE(start_date, due_date) LIMIT 3",
         )
         .bind(user_id)
         .bind(tid)
@@ -2441,9 +2454,10 @@ async fn tool_add_event(state: &AppState, user_id: Uuid, args: &Value) -> ToolRe
                 continue;
             }
             let prio: i16 = r.get("priority");
+            let raw_title: String = r.get("title");
             conflicts.push(json!({
                 "id": id.to_string(),
-                "title": r.get::<String, _>("title"),
+                "title": conflict_title(&raw_title),
                 "priority": prio,
                 "start_date": r.get::<Option<NaiveDate>, _>("start_date").map(|d| d.to_string()),
                 "outranks_new": task::normalize_priority(Some(prio as i64)) < new_prio,
@@ -2452,7 +2466,7 @@ async fn tool_add_event(state: &AppState, user_id: Uuid, args: &Value) -> ToolRe
         if !conflicts.is_empty() {
             payload["conflict_warning"] = json!({
                 "conflict_count": conflicts.len(),
-                "message": "This event overlaps existing tasks. If a conflicting task has higher priority (1 = high/medical), warn the user in your reply with the date and conflicting title(s).",
+                "message": "This event overlaps existing tasks. Mention at most these top 3 conflicts, one compact line each, e.g. `Conflict: \"Dentist\" (2026-12-19, priority 1)`. Do not list more or use verbose multi-line blocks.",
                 "conflicts": conflicts,
             });
         }
@@ -3521,6 +3535,15 @@ mod tests {
         assert_eq!(parse_time_arg(Some("13pm")), None);
         assert_eq!(parse_time_arg(Some("")), None);
         assert_eq!(parse_time_arg(None), None);
+    }
+
+    #[test]
+    fn conflict_title_trims_long_titles() {
+        assert_eq!(conflict_title("  Dentist  "), "Dentist");
+        let long = "x".repeat(80);
+        let trimmed = conflict_title(&long);
+        assert_eq!(trimmed.chars().count(), 60);
+        assert!(trimmed.ends_with("..."));
     }
 
     #[test]
