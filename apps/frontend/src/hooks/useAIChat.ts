@@ -99,15 +99,33 @@ const TOOL_LABELS: Record<string, string> = {
   batch_create_tasks: "Creating tasks",
   update_task: "Updating task",
   reschedule_task: "Rescheduling task",
+  move_task_to_quadrant: "Moving task",
   delete_task: "Removing task",
+  batch_delete_tasks: "Removing tasks",
+  delete_matching_tasks: "Removing matching tasks",
+  complete_task: "Completing task",
+  rename_task: "Renaming task",
+  duplicate_task: "Duplicating task",
+  restore_task: "Restoring task",
+  cancel_task_by_keywords: "Cancelling tasks",
+  add_event: "Adding event",
   search_tasks: "Searching tasks",
+  search_titles: "Searching titles",
   list_tasks_by_date_range: "Checking calendar",
   check_calendar: "Checking calendar",
   suggest_best_time: "Finding a free slot",
   detect_conflicts: "Checking for conflicts",
   get_upcoming_deadlines: "Checking upcoming deadlines",
   get_task_details: "Loading task details",
+  get_task_stats: "Reading task stats",
   link_tasks: "Linking tasks",
+  list_tags: "Listing tags",
+  add_tag_to_task: "Tagging task",
+  create_list: "Creating list",
+  list_lists: "Listing lists",
+  rename_list: "Renaming list",
+  delete_list: "Removing list",
+  organize_timeline_into_sections: "Organizing timeline",
   suggest_subtasks: "Suggesting subtasks",
   get_subtasks: "Reading subtasks",
   create_subtask: "Adding subtask",
@@ -116,10 +134,23 @@ const TOOL_LABELS: Record<string, string> = {
   reorder_subtasks: "Reordering subtasks",
   convert_description_to_subtasks: "Splitting description into subtasks",
   convert_subtasks_to_description: "Collapsing subtasks into description",
+  list_watchlist: "Reading watchlist",
+  add_watchlist_item: "Adding to watchlist",
+  update_watchlist_item: "Updating watchlist",
+  remove_watchlist_item: "Removing from watchlist",
+  list_habits: "Reading habits",
+  create_habit: "Creating habit",
+  update_habit: "Updating habit",
+  delete_habit: "Removing habit",
+  toggle_habit_log: "Logging habit",
+  get_habit_logs: "Reading habit logs",
 };
 
 function prettyToolName(name: string): string {
-  return TOOL_LABELS[name] || `Calling ${name}`;
+  if (TOOL_LABELS[name]) return TOOL_LABELS[name];
+  const words = name.replace(/[_\-]+/g, " ").trim().toLowerCase();
+  if (!words) return "Using tools";
+  return `Calling ${words}`;
 }
 
 function todayISODate(): string {
@@ -587,6 +618,13 @@ export function useAIChat() {
       // and keeps accumulating into this same raw accumulator, so one reset
       // here (not per fetch attempt) is correct.
       rawRef.current = "";
+      setTurnPhase("tools");
+      // Skip empty/whitespace bubbles (e.g. an aborted or failed turn): some
+      // providers reject empty assistant messages with HTTP 400, which would
+      // poison every later turn in the thread.
+      const requestHistory = chatMessages
+        .filter((m) => typeof m.content === "string" && m.content.trim().length > 0)
+        .slice(-CONTEXT_MAX_MESSAGES);
       const setAssistant = (text: string) => {
         const store = useAppStore.getState();
         store.setChatMessages(
@@ -627,6 +665,32 @@ export function useAIChat() {
         const store = useAppStore.getState();
         store.setChatMessages(store.chatMessages.filter((m) => m.id !== toolBubbleId));
         toolBubbleId = null;
+      };
+
+      // Coalesce token paints to ~15fps. Normalizing and rendering the whole
+      // growing reply on every token is O(n^2) work on fast streams; batching
+      // keeps the live bubble smooth without touching React state per token.
+      let tokenTimer: ReturnType<typeof setTimeout> | null = null;
+      let lastTokenPaint = 0;
+      const paintTokens = () => {
+        lastTokenPaint = Date.now();
+        setAssistant(normalizeAssistantMarkdown(stripTextToolCalls(rawRef.current)));
+      };
+      const scheduleTokenPaint = () => {
+        if (tokenTimer) return;
+        const elapsed = Date.now() - lastTokenPaint;
+        const delay = lastTokenPaint === 0 ? 0 : Math.max(0, 70 - elapsed);
+        tokenTimer = setTimeout(() => {
+          tokenTimer = null;
+          paintTokens();
+        }, delay);
+      };
+      const flushTokenPaint = () => {
+        if (tokenTimer) {
+          clearTimeout(tokenTimer);
+          tokenTimer = null;
+        }
+        if (rawRef.current.length > 0) paintTokens();
       };
 
       const finalizeAbortedAssistant = () => {
@@ -733,7 +797,7 @@ export function useAIChat() {
           signal,
           body: JSON.stringify({
             message: content,
-            chat_history: chatMessages.slice(-CONTEXT_MAX_MESSAGES),
+            chat_history: requestHistory,
             session_id: sessionId,
             provider,
             ...(context ? { context } : {}),
@@ -765,7 +829,7 @@ export function useAIChat() {
               signal,
               body: JSON.stringify({
                 message: content,
-                chat_history: chatMessages.slice(-CONTEXT_MAX_MESSAGES),
+                chat_history: requestHistory,
                 session_id: sessionId,
                 provider,
                 ...(context ? { context } : {}),
@@ -827,19 +891,16 @@ export function useAIChat() {
           // The backend surfaces a friendly, actionable provider error (e.g.
           // "out of credits") as an SSE error event instead of a dead stream.
           errorMessage = withNewChatHint(data);
-          receivedToken = true;
         } else if (event === "token") {
           receivedToken = true;
+          setTurnPhase("final");
           removeToolBubble();
           rawRef.current += data;
           // Strip literal "[TOOL_CALLS] name {json}" blocks the model may
           // write so raw JSON never flickers into the live reply, then run
           // the same markdown cleanup the backend applies before persisting.
-          // Normalizing the full raw accumulator (newlines preserved by the
-          // parser) keeps the live bubble byte-identical to the stored reply.
-          setAssistant(
-            normalizeAssistantMarkdown(stripTextToolCalls(rawRef.current))
-          );
+          // Paint updates are coalesced to keep fast token streams cheap.
+          scheduleTokenPaint();
         } else if (event === "tool_start") {
           receivedTool = true;
           // The backend sends either bare names (legacy) or
@@ -926,6 +987,7 @@ export function useAIChat() {
         // sse-starlette may not emit a trailing blank line for the last event,
         // so flush any buffered/partial event at end-of-stream.
         parser.flush();
+        flushTokenPaint();
         // The backend may have created, updated, or deleted tasks via tool calls
         // (create_task, reschedule_task, batch_create_tasks). Refresh the task
         // store so the timeline/kanban/calendar/list reflect the changes - even
@@ -933,10 +995,18 @@ export function useAIChat() {
         // commit-before-answer fix, tool-created tasks are durable even if the
         // remaining tokens never arrive, so the timeline must still be refreshed.
         await refreshTasksFromServer();
+        setTurnPhase(null);
       }
 
       if (errorMessage) {
-        setAssistant(errorMessage);
+        // Keep a streamed/fallback reply if one arrived (for example after a
+        // tool ran and the upstream stream died); only replace an empty bubble
+        // with the error so committed work is never hidden behind an error.
+        const store = useAppStore.getState();
+        const existing = store.chatMessages.find((m) => m.id === assistantId);
+        if (!receivedToken || !existing?.content?.trim()) {
+          setAssistant(errorMessage);
+        }
         return;
       }
 

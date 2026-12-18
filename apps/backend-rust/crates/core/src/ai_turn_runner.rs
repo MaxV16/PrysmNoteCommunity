@@ -640,10 +640,10 @@ Tell me the exact item and what you want changed and I will do it."
                 if streamed.trim().is_empty() {
                     streamed = stream_fallback_reply(&content, &job.applied(), "Interrupted.");
                     if streamed == "Interrupted." {
-                        if let Some(retried) =
-                            retry_final_non_streaming(state, job, &client, &messages).await?
+                        if let Ok(Some(retried)) =
+                            retry_final_non_streaming(state, job, &client, &messages).await
                         {
-                            if !retried.is_empty() {
+                            if !retried.trim().is_empty() {
                                 streamed = retried;
                             }
                         }
@@ -706,28 +706,39 @@ Please try again or rephrase your request.",
     record_estimated_usage(state, job, &messages, &streamed).await?;
     job.send(TurnEvent::Usage(json!({ "estimated_tokens": estimated })));
 
-    maybe_update_summary(
-        state,
-        user_id,
-        job.session_id,
-        &client,
-        &job.sanitized_history,
-        &job.user_message,
-        &final_text,
-        current_summary.as_deref(),
-    )
-    .await;
-
-    maybe_extract_memories(
-        state,
-        user_id,
-        job.session_id,
-        &client,
-        &job.sanitized_history,
-        &job.user_message,
-        &final_text,
-    )
-    .await;
+    // Post-turn maintenance (rolling summary + durable memory extraction) makes
+    // extra model calls. Run it detached so the stream closes and the status
+    // flips to done as soon as the reply has been persisted. Fail-open.
+    let summary_state = state.clone();
+    let summary_client = client.clone();
+    let summary_history = job.sanitized_history.clone();
+    let summary_user_message = job.user_message.clone();
+    let summary_final_text = final_text.clone();
+    let summary_current = current_summary.clone();
+    let session_id = job.session_id;
+    tokio::spawn(async move {
+        maybe_update_summary(
+            &summary_state,
+            user_id,
+            session_id,
+            &summary_client,
+            &summary_history,
+            &summary_user_message,
+            &summary_final_text,
+            summary_current.as_deref(),
+        )
+        .await;
+        maybe_extract_memories(
+            &summary_state,
+            user_id,
+            session_id,
+            &summary_client,
+            &summary_history,
+            &summary_user_message,
+            &summary_final_text,
+        )
+        .await;
+    });
 
     Ok(())
 }

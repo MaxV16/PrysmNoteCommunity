@@ -8,7 +8,6 @@ import { AIHeader } from "./AIHeader";
 import { AIHistory, type HistoryServerSession, type HistoryLocalSession } from "./AIHistory";
 import { AIEmptyState } from "./AIEmptyState";
 import { AIComposer } from "./AIComposer";
-import { Spinner } from "@/components/ui/Spinner";
 import { useAppStore } from "@/stores/app-store";
 import { getItem, setItem } from "@/lib/local-storage";
 import { decryptString } from "@/lib/crypto-utils";
@@ -497,11 +496,6 @@ export function AIPanel({ onClose, view }: ChatPanelProps) {
                     isLast={idx === chatMessages.length - 1}
                   />
                 ))}
-                {isLoading && (
-                  <div className="flex justify-center py-3">
-                    <Spinner />
-                  </div>
-                )}
               </div>
             )}
           </div>
@@ -537,8 +531,16 @@ export function AIPanel({ onClose, view }: ChatPanelProps) {
             onRegisterInsert={(insert) => { insertRef.current = insert; }}
           />
           {(isLoading || backgroundWorking) && (
-            <div className="flex items-center justify-center gap-2 px-4 pb-1">
-              <div className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent"></div>
+            <div className="flex items-center justify-center gap-2 px-4 pb-1" role="status" aria-live="polite" data-testid="ai-generation-status">
+              {turnPhase === "final" ? (
+                <span className="flex items-center gap-0.5" aria-hidden>
+                  <span className="h-1 w-1 animate-bounce rounded-full bg-accent" style={{ animationDelay: "0ms" }} />
+                  <span className="h-1 w-1 animate-bounce rounded-full bg-accent" style={{ animationDelay: "150ms" }} />
+                  <span className="h-1 w-1 animate-bounce rounded-full bg-accent" style={{ animationDelay: "300ms" }} />
+                </span>
+              ) : (
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" aria-hidden />
+              )}
               <span className="text-[11px] text-muted">
                 {turnPhase === "final" ? "Writing the reply..." : "Prysm AI is thinking..."}
               </span>

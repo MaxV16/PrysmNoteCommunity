@@ -519,6 +519,11 @@ function splitMergedWord(line: string): string {
 
 export function normalizeAssistantMarkdown(text: string): string {
   if (!text) return text;
+  // Normalize line endings and invisible Unicode junk before any repair.
+  text = text
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u200B\u200C\u200D\uFEFF\u00AD]/g, "")
+    .replace(/[\u00A0\u202F]/g, " ");
   // Reflow one-token-per-line streaming artifacts first so the per-line pass
   // sees real sentences instead of lines that each hold one fragment.
   text = reflowSingleTokenLines(text);
@@ -591,7 +596,11 @@ export function normalizeAssistantMarkdown(text: string): string {
       // punctuation were already cleaned above; only pure-letter runs are tried.
       s = rejoinWordFragments(s);
       s = splitMergedWord(s);
-      return s;
+      // Final cosmetic pass: no em dashes, no doubled spaces, no trailing
+      // whitespace on prose lines (leading indentation is preserved).
+      s = s.replace(/\u2014/g, " - ");
+      s = s.replace(/([^ \t])[ \t]{2,}/g, "$1 ");
+      return s.replace(/[ \t]+$/, "");
     })
     .join("\n");
   // A date split across a line break ("... 2026 -\n09 - 05") is repaired after

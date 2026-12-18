@@ -319,7 +319,16 @@ describe("stripTextToolCalls", () => {
     const raw =
       'I tried to delete the\n\n2 work tasks , but both failed because they were not found . I \'ll search again to find the correct tasks to delete . [TOOL_CALLS] search_tasks {" query ": " work ", " limit ":\n\n2 5 0 }';
     expect(normalizeAssistantMarkdown(stripTextToolCalls(raw))).toBe(
-      "I tried to delete the\n\n2 work tasks, but both failed because they were not found. I'll search again to find the correct tasks to delete. "
+      "I tried to delete the\n\n2 work tasks, but both failed because they were not found. I'll search again to find the correct tasks to delete."
     );
   });
+  it("strips invisible unicode, normalizes whitespace and replaces em dashes", () => {
+    expect(
+      normalizeAssistantMarkdown("Added\u00A0task\u200B  \u2014 done\r\nnext")
+    ).toBe("Added task - done\nnext");
+    expect(normalizeAssistantMarkdown("a    b\t\tc  ")).toBe("a b c");
+    const fenced = "```\nfoo\u2014bar   baz\n```";
+    expect(normalizeAssistantMarkdown(fenced)).toBe(fenced);
+  });
+
 });

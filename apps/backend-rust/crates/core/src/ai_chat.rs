@@ -108,13 +108,20 @@ pub fn sanitize_chat_history(chat_history: &[Value]) -> Vec<Value> {
         if role != "user" && role != "assistant" {
             continue;
         }
-        let content: String = match obj.get("content").and_then(|c| c.as_str()) {
-            Some(text) => text.chars().take(MAX_MESSAGE_LENGTH).collect(),
-            None => obj
-                .get("content")
-                .map(|c| c.to_string().chars().take(MAX_MESSAGE_LENGTH).collect())
-                .unwrap_or_default(),
+        let content: String = match obj.get("content") {
+            Some(Value::String(text)) => text.chars().take(MAX_MESSAGE_LENGTH).collect(),
+            Some(Value::Null) | None => String::new(),
+            Some(other) => other
+                .to_string()
+                .chars()
+                .take(MAX_MESSAGE_LENGTH)
+                .collect(),
         };
+        // Providers reject empty history messages with HTTP 400, which used to
+        // poison every later turn after one failed or aborted reply.
+        if content.trim().is_empty() {
+            continue;
+        }
         out.push(json!({ "role": role, "content": content }));
     }
     out
@@ -860,14 +867,27 @@ mod tests {
             json!({ "role": "user", "content": "" }),
         ];
         let sanitized = sanitize_chat_history(&history);
-        assert_eq!(sanitized.len(), 6);
-        assert_eq!(sanitized[0]["content"], "null");
-        assert_eq!(sanitized[1]["content"], "[\"not\",\"a\",\"string\"]");
-        assert_eq!(sanitized[2]["content"], "123");
-        assert_eq!(sanitized[3]["content"], "keep me");
-        assert_eq!(sanitized[4]["content"], "and me");
-        assert_eq!(sanitized[5]["content"], "");
+        assert_eq!(sanitized.len(), 4);
+        assert_eq!(sanitized[0]["content"], "[\"not\",\"a\",\"string\"]");
+        assert_eq!(sanitized[1]["content"], "123");
+        assert_eq!(sanitized[2]["content"], "keep me");
+        assert_eq!(sanitized[3]["content"], "and me");
         assert!(sanitized.iter().all(|m| m["content"].is_string()));
+    }
+
+    #[test]
+    fn sanitize_drops_blank_messages_that_break_providers() {
+        let history = vec![
+            json!({ "role": "user", "content": "hello" }),
+            json!({ "role": "assistant", "content": "" }),
+            json!({ "role": "user", "content": "   \n\t " }),
+            json!({ "role": "assistant", "content": null }),
+            json!({ "role": "user", "content": "still here" }),
+        ];
+        let sanitized = sanitize_chat_history(&history);
+        assert_eq!(sanitized.len(), 2);
+        assert_eq!(sanitized[0]["content"], "hello");
+        assert_eq!(sanitized[1]["content"], "still here");
     }
 
     #[test]

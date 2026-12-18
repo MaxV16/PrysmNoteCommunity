@@ -881,7 +881,16 @@ fn clean_line(line: &str) -> String {
     line = collapse_hyphen_spacing(&line);
     line = rejoin_fragmented_words(&line);
     line = split_merged_words(&line);
-    line
+    // Final cosmetic pass: no em dashes in product copy, no doubled spaces,
+    // no trailing whitespace on prose lines (leading indentation is preserved
+    // so nested Markdown lists keep working).
+    line = line.replace('\u{2014}', " - ");
+    {
+        static RE: OnceLock<Regex> = OnceLock::new();
+        let re = RE.get_or_init(|| Regex::new(r"([^ \t])[ \t]{2,}").unwrap());
+        line = re.replace_all(&line, "$1 ").into_owned();
+    }
+    line.trim_end().to_string()
 }
 
 /// Rejoin an ISO date a model wrapped mid-value ("2026 -\n09 - 05").
@@ -941,7 +950,18 @@ pub fn normalize_reply_markdown(text: &str) -> String {
     if text.is_empty() {
         return text.to_string();
     }
-    let reflowed = reflow_single_token_lines(text);
+    // Normalize line endings and invisible Unicode junk before any repair.
+    let normalized = text
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|c| !matches!(c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' | '\u{00AD}'))
+        .map(|c| match c {
+            '\u{00A0}' | '\u{202F}' => ' ',
+            other => other,
+        })
+        .collect::<String>();
+    let reflowed = reflow_single_token_lines(&normalized);
     let mut out: Vec<String> = Vec::new();
     let mut in_fence = false;
     for line in reflowed.split('\n') {
@@ -1509,4 +1529,16 @@ mod tests {
         assert!(parse_text_tool_calls("I added Buy milk for tomorrow.").is_none());
         assert!(parse_text_tool_calls("Sure, doing that now.").is_none());
     }
+    #[test]
+    fn normalize_reply_markdown_strips_unicode_junk_and_em_dashes() {
+        assert_eq!(
+            normalize_reply_markdown("Added\u{00A0}task\u{200B}  \u{2014} done\r\nnext"),
+            "Added task - done\nnext"
+        );
+        assert_eq!(normalize_reply_markdown("a    b\t\tc  "), "a b c");
+        // Fenced code keeps its spacing and dashes untouched.
+        let fenced = "```\nfoo\u{2014}bar   baz\n```";
+        assert_eq!(normalize_reply_markdown(fenced), fenced);
+    }
+
 }

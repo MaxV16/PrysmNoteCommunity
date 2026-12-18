@@ -120,6 +120,16 @@ export const ChatMessage = memo(function ChatMessage({
             ) : (
               <>
                 <Markdown ai>{shownContent}</Markdown>
+                {streaming && isLast && !message.aborted && message.content.trim() && (
+                  <span
+                    className="mt-1 inline-flex items-center gap-1.5 text-[10px] text-muted"
+                    data-testid="streaming-tail"
+                    aria-live="polite"
+                  >
+                    <span className="inline-block h-3 w-1 animate-pulse rounded-sm bg-accent" aria-hidden />
+                    <span>Writing...</span>
+                  </span>
+                )}
                 {message.aborted && (
                   <span
                     className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-medium text-muted"
