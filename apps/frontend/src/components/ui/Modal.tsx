@@ -119,7 +119,7 @@ export function Modal({ isOpen, onClose, title, children }: ModalProps) {
             pin a sticky action bar to the bottom of this region. */}
         <div
           className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-5 sm:px-6"
-          style={{ paddingBottom: "max(env(safe-area-inset-bottom), 1.25rem)" }}
+          style={{ paddingBottom: "max(var(--safe-bottom), 1.25rem)" }}
         >
           {children}
         </div>

@@ -1014,7 +1014,7 @@ const handleUpdate = async (data: {
       <div
         data-testid="task-drawer-actions"
         className="sticky bottom-0 z-10 -mx-4 -mb-3 mt-auto border-t border-border bg-surface px-4 pb-2 pt-2"
-        style={{ paddingBottom: "max(env(safe-area-inset-bottom), 0.5rem)" }}
+        style={{ paddingBottom: "max(var(--safe-bottom), 0.5rem)" }}
       >
         <div className="flex items-center justify-between gap-2">
           <div>

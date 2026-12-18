@@ -170,12 +170,7 @@ export function MobileTabBar({ view, aiOpen, onSelectView, onOpenAi, onOpenMore,
     <>
       <nav
         data-testid="mobile-tab-bar"
-        className="flex shrink-0 touch-manipulation items-center gap-1 border-t border-border bg-surface px-2 pt-1.5"
-        style={{
-          paddingLeft: "max(env(safe-area-inset-left), 0.5rem)",
-          paddingRight: "max(env(safe-area-inset-right), 0.5rem)",
-          paddingBottom: "max(env(safe-area-inset-bottom), 0px)",
-        }}
+        className="pointer-events-auto flex w-full max-w-md touch-manipulation items-center gap-0.5 rounded-full border border-border bg-surface p-1.5 shadow-lg"
         aria-label="Primary"
       >
         <TabButton

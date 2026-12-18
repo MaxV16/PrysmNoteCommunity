@@ -446,8 +446,14 @@ export function AppShell() {
     <div
       data-app-shell
       data-glass-canvas
-      className="flex h-dvh max-h-dvh w-screen flex-col overflow-hidden bg-base pt-safe"
-      style={{ "--tabbar-h": `${tabBarHeight}px` } as React.CSSProperties}
+      className="flex h-dvh max-h-dvh w-screen flex-col overflow-hidden bg-base"
+      style={
+        {
+          "--tabbar-h": `${tabBarHeight}px`,
+          paddingLeft: "var(--safe-left, 0px)",
+          paddingRight: "var(--safe-right, 0px)",
+        } as React.CSSProperties
+      }
     >
       <div className="flex min-h-0 min-w-0 flex-1">
       {sidebarOn && !smallScreen && (
@@ -484,8 +490,13 @@ export function AppShell() {
         </>
       )}
 
-      {/* Main workspace + docked AI panel resolve as real layout columns. */}
-      <main className="flex min-h-0 min-w-0 flex-1">
+      {/* Main workspace + docked AI panel resolve as real layout columns. The
+          floating bottom isle overlays the viewport, so reserve its measured
+          height (pill + gap + safe bottom) below the workspace on phones. */}
+      <main
+        className="flex min-h-0 min-w-0 flex-1"
+        style={smallScreen ? { paddingBottom: "var(--tabbar-h, 0px)" } : undefined}
+      >
         <div
           className="relative flex min-h-0 min-w-0 flex-1"
           data-app-workspace
@@ -558,7 +569,16 @@ export function AppShell() {
       </div>
 
       {smallScreen && (
-        <div ref={tabBarRef} data-testid="mobile-tab-bar-wrap" className="shrink-0">
+        <div
+          ref={tabBarRef}
+          data-testid="mobile-tab-bar-wrap"
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center"
+          style={{
+            paddingLeft: "max(var(--safe-left), 1rem)",
+            paddingRight: "max(var(--safe-right), 1rem)",
+            paddingBottom: "calc(var(--safe-bottom) + 0.5rem)",
+          }}
+        >
           <MobileTabBar
             view={view}
             aiOpen={aiOpen}

@@ -599,7 +599,7 @@ export function TaskForm({ onSubmit, onCancel, initial, defaultDate, defaultStat
       <div
         data-testid="task-form-actions"
         className="sticky bottom-0 z-10 -mx-4 mt-auto border-t border-border bg-surface px-4 pt-3 sm:-mx-6 sm:px-6"
-        style={{ paddingBottom: "max(env(safe-area-inset-bottom), 0.75rem)" }}
+        style={{ paddingBottom: "max(var(--safe-bottom), 0.75rem)" }}
       >
         <div className="flex items-center justify-end gap-2">
           <button

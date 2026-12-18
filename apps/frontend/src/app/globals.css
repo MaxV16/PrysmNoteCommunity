@@ -469,16 +469,23 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
   /* Numerals line up in columns: counts, dates, times, money. */
   .tnum { font-variant-numeric: tabular-nums; }
 
-  /* Safe-area helpers for standalone PWA (notch / home indicator). */
-  .pt-safe { padding-top: max(env(safe-area-inset-top), 0px); }
-  .pb-safe { padding-bottom: max(env(safe-area-inset-bottom), 0px); }
-  .pl-safe { padding-left: max(env(safe-area-inset-left), 0px); }
-  .pr-safe { padding-right: max(env(safe-area-inset-right), 0px); }
-  .p-safe {
-    padding: max(env(safe-area-inset-top), 1rem) max(env(safe-area-inset-right), 1rem)
-      max(env(safe-area-inset-bottom), 1rem) max(env(safe-area-inset-left), 1rem);
+  /* Safe-area tokens: iOS/PWA supplies env(), the Android shell supplies
+     native safe inset variables in CSS px, and we take whichever is larger. */
+  :root {
+    --safe-top: max(env(safe-area-inset-top, 0px), var(--native-safe-top, 0px));
+    --safe-right: max(env(safe-area-inset-right, 0px), var(--native-safe-right, 0px));
+    --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--native-safe-bottom, 0px));
+    --safe-left: max(env(safe-area-inset-left, 0px), var(--native-safe-left, 0px));
   }
-  .min-h-safe { min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  .pt-safe { padding-top: var(--safe-top); }
+  .pb-safe { padding-bottom: var(--safe-bottom); }
+  .pl-safe { padding-left: var(--safe-left); }
+  .pr-safe { padding-right: var(--safe-right); }
+  .p-safe {
+    padding: max(var(--safe-top), 1rem) max(var(--safe-right), 1rem)
+      max(var(--safe-bottom), 1rem) max(var(--safe-left), 1rem);
+  }
+  .min-h-safe { min-height: calc(100dvh - var(--safe-top) - var(--safe-bottom)); }
 
   /* Coarse pointers (touch): enforce comfortable tap target sizes on primary
      interactive elements. Controls that already carry an explicit Tailwind

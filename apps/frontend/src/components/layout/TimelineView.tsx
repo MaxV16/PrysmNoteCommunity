@@ -1232,7 +1232,11 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
       {/* Toolbar - a single non-wrapping row. The controls a phone needs most
           stay inline; every secondary action lives in the always-present
           "More" menu so nothing ever stacks or clips at any width. */}
-      <div className="flex flex-nowrap items-center gap-x-1.5 overflow-x-auto border-b border-border bg-surface px-2 py-2 shrink-0 [scrollbar-width:none] max-[359px]:flex-wrap max-[359px]:gap-y-1.5 lg:gap-x-3 sm:px-3" data-testid="timeline-toolbar">
+      <div
+        className="flex flex-nowrap items-center gap-x-1.5 overflow-x-auto border-b border-border bg-surface px-2 pb-2 shrink-0 [scrollbar-width:none] max-[359px]:flex-wrap max-[359px]:gap-y-1.5 lg:gap-x-3 sm:px-3"
+        data-testid="timeline-toolbar"
+        style={{ paddingTop: "calc(var(--safe-top, 0px) + 0.5rem)" }}
+      >
         {onOpenSidebar && (
           <button
             onClick={onOpenSidebar}

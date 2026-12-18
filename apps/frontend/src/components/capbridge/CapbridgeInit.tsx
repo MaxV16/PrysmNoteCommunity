@@ -3,9 +3,12 @@
 import { useEffect } from "react";
 import { initCapbridge } from "@/lib/capbridge";
 import {
+  applyNativeInsets,
   consumeNativeAction,
   markNativeWebReady,
+  NATIVE_INSETS_EVENT,
   NATIVE_PENDING_ACTION_KEY,
+  syncNativeInsetsFromBridge,
 } from "@/lib/native-chrome";
 
 function routeNativeAction(action: string): void {
@@ -47,11 +50,19 @@ export function CapbridgeInit() {
         routeNativeAction((detail as { action: string }).action);
       }
     };
+    const onNativeInsets = (event: Event) => {
+      applyNativeInsets((event as CustomEvent<unknown>).detail);
+    };
     window.addEventListener("prysm-native-action", onNativeAction);
+    window.addEventListener(NATIVE_INSETS_EVENT, onNativeInsets);
+    syncNativeInsetsFromBridge();
     const pending = consumeNativeAction();
     if (pending) routeNativeAction(pending);
     markNativeWebReady();
-    return () => window.removeEventListener("prysm-native-action", onNativeAction);
+    return () => {
+      window.removeEventListener("prysm-native-action", onNativeAction);
+      window.removeEventListener(NATIVE_INSETS_EVENT, onNativeInsets);
+    };
   }, []);
   return null;
 }

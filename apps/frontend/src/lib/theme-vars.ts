@@ -80,6 +80,14 @@ export const KNOWN_CSS_VARS: ReadonlySet<string> = new Set([
   // Layout-only properties that appear in globals.css but must never be
   // importable as theme tokens (see NON_THEME_CSS_VARS below).
   "--desktop-titlebar",
+  "--safe-top",
+  "--safe-right",
+  "--safe-bottom",
+  "--safe-left",
+  "--native-safe-top",
+  "--native-safe-right",
+  "--native-safe-bottom",
+  "--native-safe-left",
 ]);
 
 /**
@@ -88,6 +96,14 @@ export const KNOWN_CSS_VARS: ReadonlySet<string> = new Set([
  */
 export const NON_THEME_CSS_VARS: ReadonlySet<string> = new Set([
   "--desktop-titlebar",
+  "--safe-top",
+  "--safe-right",
+  "--safe-bottom",
+  "--safe-left",
+  "--native-safe-top",
+  "--native-safe-right",
+  "--native-safe-bottom",
+  "--native-safe-left",
   "--timeline-bg",
   "--surface-board-image",
   "--surface-board-size",

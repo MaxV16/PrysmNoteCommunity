@@ -48,7 +48,10 @@ export function WatchlistView({ onOpenAi }: WatchlistViewProps) {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-base">
-      <div className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2">
+      <div
+        className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 pb-2"
+        style={{ paddingTop: "calc(var(--safe-top, 0px) + 0.5rem)" }}
+      >
         <h1 className="text-sm font-semibold text-primary">Shows &amp; Movies</h1>
         <div className="relative ml-auto w-full sm:w-56">
           <input
