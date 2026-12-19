@@ -385,10 +385,28 @@ async function main() {
   await page.getByRole("button", { name: "Close AI panel" }).click();
   await page.waitForTimeout(600);
 
+  console.log("[5b/7] More sheet opens and its Settings row receives taps");
+  await dismissTour(page);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const moreDialog = page.getByRole("dialog");
+  await moreDialog.waitFor({ state: "visible", timeout: 5000 });
+  const moreSettings = moreDialog.getByRole("button", { name: "Settings", exact: true });
+  await moreSettings.waitFor({ state: "visible", timeout: 5000 });
+  const moreSettingsClickable = await moreSettings.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return Boolean(top && (el === top || el.contains(top)));
+  });
+  assert(
+    moreSettingsClickable,
+    "More sheet Settings row must receive pointer events (not inherit pointer-events: none)"
+  );
+  await moreDialog.getByRole("button", { name: "Close", exact: true }).click();
+  await moreDialog.waitFor({ state: "hidden", timeout: 5000 });
+
   console.log("[6/7] settings: no horizontal overflow + mobile drawer entry");
   // Direct URL navigation to /settings bounces through the server auth check;
-  // open it the way a phone user would. On a phone the gear lives in the view
-  // menu (the toolbar keeps only the primary controls), so open that first.
+  // open it the way a phone user would through the timeline view menu.
   await dismissTour(page);
   await page.getByTestId("view-mode-toggle").click();
   await page.getByRole("button", { name: "Settings" }).click();

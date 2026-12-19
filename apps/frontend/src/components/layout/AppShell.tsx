@@ -476,7 +476,7 @@ export function AppShell() {
             onClick={() => setSidebarOpen(false)}
           />
           <div
-            className="fixed left-0 top-0 z-40 w-[min(19rem,86vw)] slide-in-left pt-safe"
+            className="fixed left-0 top-0 z-40 w-[min(19rem,86vw)] slide-in-left pt-safe pl-safe"
             style={{ bottom: "var(--tabbar-h, 0px)" }}
           >
             <SidebarLeft
@@ -574,8 +574,8 @@ export function AppShell() {
           data-testid="mobile-tab-bar-wrap"
           className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center"
           style={{
-            paddingLeft: "max(var(--safe-left), 1rem)",
-            paddingRight: "max(var(--safe-right), 1rem)",
+            paddingLeft: "max(var(--safe-left), clamp(0.75rem, 5vw, 1.75rem))",
+            paddingRight: "max(var(--safe-right), clamp(0.75rem, 5vw, 1.75rem))",
             paddingBottom: "calc(var(--safe-bottom) + 0.5rem)",
           }}
         >

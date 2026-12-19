@@ -43,9 +43,13 @@ function TabButton({
       className="pointer-coarse:min-h-11 flex min-w-0 flex-1 basis-0 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1 transition-colors active:bg-hover/60"
     >
       <span
-        className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+        className={`flex items-center justify-center rounded-full transition-colors ${
           active ? "bg-accent text-[var(--on-gradient)]" : "text-secondary hover:text-primary"
         }`}
+        style={{
+          width: "calc(1.75rem * var(--ui-scale, 1))",
+          height: "calc(1.75rem * var(--ui-scale, 1))",
+        }}
       >
         {icon}
       </span>
@@ -170,7 +174,8 @@ export function MobileTabBar({ view, aiOpen, onSelectView, onOpenAi, onOpenMore,
     <>
       <nav
         data-testid="mobile-tab-bar"
-        className="pointer-events-auto flex w-full max-w-md touch-manipulation items-center gap-0.5 rounded-full border border-border bg-surface p-1.5 shadow-lg"
+        className="mobile-isle pointer-events-auto flex w-full max-w-md touch-manipulation items-center gap-0.5 rounded-full border border-border bg-surface p-1 shadow-lg"
+        style={{ width: "min(100%, calc(22rem * var(--ui-scale, 1)))" }}
         aria-label="Primary"
       >
         <TabButton
@@ -240,6 +245,26 @@ export function MobileTabBar({ view, aiOpen, onSelectView, onOpenAi, onOpenMore,
               })}
             </>
           )}
+        </div>
+        <div className="mt-2 space-y-1 border-t border-border pt-2">
+          <p className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
+            Account
+          </p>
+          <button
+            onClick={() => {
+              setMoreOpen(false);
+              router.push("/settings");
+            }}
+            className="pointer-coarse:min-h-11 flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm text-primary transition-colors hover:bg-hover"
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-elevated text-secondary">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </span>
+            <span className="flex-1 text-left">Settings</span>
+          </button>
         </div>
       </Modal>
     </>

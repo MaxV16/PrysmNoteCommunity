@@ -1845,13 +1845,6 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
               </div>
             </div>
           )}
-          {/* Fade the canvas' left edge so a partially visible first day reads
-              as "scroll for more" rather than a clipped header fragment. */}
-          <div
-            aria-hidden
-            data-testid="timeline-left-fade"
-            className="pointer-events-none absolute inset-y-0 left-0 z-20 w-3 bg-gradient-to-r from-base to-transparent"
-          />
           </div>
       </div>
       </TimelineDragContext.Provider>

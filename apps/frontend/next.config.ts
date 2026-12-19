@@ -34,6 +34,18 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     const isProd = process.env.NODE_ENV === "production";
+    // Local dev normally talks to localhost:8000, but smoke/test stacks run the
+    // API on another loopback port. Allow that exact origin without opening the
+    // policy to arbitrary hosts.
+    let devApiOrigin = "";
+    try {
+      const apiUrl = new URL(process.env.NEXT_PUBLIC_API_URL || "");
+      if (apiUrl.hostname === "localhost" || apiUrl.hostname === "127.0.0.1") {
+        devApiOrigin = apiUrl.origin;
+      }
+    } catch {
+      /* relative or missing URL: keep the default */
+    }
     return [
       {
         source: "/(.*)",
@@ -66,7 +78,9 @@ const nextConfig: NextConfig = {
               // (sendBeacon -> https://cloudflareinsights.com/cdn-cgi/rum) once the
               // static.cloudflareinsights.com script is allowed above.
               "connect-src 'self' https://api.openai.com https://generativelanguage.googleapis.com https://api.deepseek.com https://openrouter.ai https://fonts.googleapis.com https://www.google.com https://speech.google.com https://speech.googleapis.com wss://www.google.com https://cloudflareinsights.com" +
-                (isProd ? "" : " http://localhost:8000"),
+                (isProd
+                  ? ""
+                  : ` http://localhost:8000${devApiOrigin && devApiOrigin !== "http://localhost:8000" ? ` ${devApiOrigin}` : ""}`),
               // Behind Cloudflare's proxy the page origin is always https, but if
               // nginx ever serves plain http (e.g. trailing-slash 307 redirects
               // from a mis-trusted X-Forwarded-Proto), upgrade any subresource

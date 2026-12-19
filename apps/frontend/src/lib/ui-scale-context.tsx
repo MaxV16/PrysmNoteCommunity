@@ -55,11 +55,15 @@ function clampFontScale(value: number): number {
 
 /**
  * Phones start a little smaller so more of the timeline fits without the user
- * having to touch the slider, then the choice sticks for that device.
+ * having to touch the slider, then the choice sticks for that device. Compact
+ * phones step down once more so bars, labels and the floating isle keep room.
  */
 function deviceDefaultScale(): number {
   if (typeof window === "undefined") return UI_SCALE_DEFAULT;
-  return window.innerWidth <= 767 ? 0.9 : UI_SCALE_DEFAULT;
+  const width = window.innerWidth;
+  if (width <= 360) return 0.85;
+  if (width <= 767) return 0.9;
+  return UI_SCALE_DEFAULT;
 }
 
 interface UiScaleContextValue {

@@ -88,6 +88,7 @@ export const KNOWN_CSS_VARS: ReadonlySet<string> = new Set([
   "--native-safe-right",
   "--native-safe-bottom",
   "--native-safe-left",
+  "--edge-gutter",
 ]);
 
 /**
@@ -104,6 +105,7 @@ export const NON_THEME_CSS_VARS: ReadonlySet<string> = new Set([
   "--native-safe-right",
   "--native-safe-bottom",
   "--native-safe-left",
+  "--edge-gutter",
   "--timeline-bg",
   "--surface-board-image",
   "--surface-board-size",

@@ -63,6 +63,15 @@ describe("MobileTabBar", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("opens Settings from the More sheet and closes the sheet", async () => {
+    const user = userEvent.setup();
+    renderBar();
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(routerPush).toHaveBeenCalledWith("/settings");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("marks More as active while a workspace view is showing", () => {
     renderBar({ view: "habits", showHabits: true });
     expect(screen.getByRole("button", { name: "More" }).getAttribute("aria-current")).toBe("page");

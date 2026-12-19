@@ -868,7 +868,7 @@ export default function SettingsPage() {
   const getKeyByProvider = (provider: string) => keys.find((k) => k.provider === provider);
 
   return (
-    <div className="flex min-h-dvh bg-base pt-safe pb-safe">
+    <div className="flex min-h-dvh bg-base pt-safe pb-safe pl-safe pr-safe">
       {/* Mobile settings nav: slide-in drawer under md (content keeps full width) */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-40 md:hidden">

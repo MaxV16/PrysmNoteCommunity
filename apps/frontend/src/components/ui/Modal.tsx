@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { registerBackHandler } from "@/lib/back-nav";
 
 interface ModalProps {
@@ -78,18 +79,24 @@ export function Modal({ isOpen, onClose, title, children }: ModalProps) {
 
   if (!isOpen) return null;
 
-  return (
+  const modal = (
     // Backdrop: clicking outside the panel closes. On small screens the panel
     // becomes a safe-area-aware bottom sheet that uses almost the whole height
     // (so a long form fits without a second scroll area) instead of a centered
     // card.
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center"
+      className="pointer-events-auto fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center"
       // Overlays must not be part of the Electron window drag region, or their
       // controls are unclickable on macOS (the OS drag wins in the top strip).
       // They also start below the reserved window-control strip so the OS
       // buttons are never dimmed or covered.
-      style={{ top: "var(--desktop-titlebar, 0px)", WebkitAppRegion: "no-drag" } as CSSProperties}
+      style={{
+        top: "var(--desktop-titlebar, 0px)",
+        paddingTop: "var(--safe-top, 0px)",
+        paddingLeft: "var(--safe-left, 0px)",
+        paddingRight: "var(--safe-right, 0px)",
+        WebkitAppRegion: "no-drag",
+      } as CSSProperties}
       onClick={onClose}
     >
       <div
@@ -126,4 +133,9 @@ export function Modal({ isOpen, onClose, title, children }: ModalProps) {
       </div>
     </div>
   );
+
+  // Portal to the body so overlays opened from pointer-events-none wrappers
+  // (the floating mobile tab bar) or transformed/overflow containers stay
+  // interactive and cover the full viewport.
+  return typeof document !== "undefined" ? createPortal(modal, document.body) : modal;
 }

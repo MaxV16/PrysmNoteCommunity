@@ -352,7 +352,7 @@ export const TaskBarView = memo(function TaskBarView({ task, style, onClick, onC
           rides the left edge of the viewport while any part of the bar shows. */}
       <div
         className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
-        style={{ maxWidth: 320, fontSize: metrics.labelPx, position: "sticky", left: 0 }}
+        style={{ maxWidth: 320, fontSize: metrics.labelPx, position: "sticky", left: "var(--edge-gutter, 0px)" }}
       >
         {timeLabel && (
           <span className="hidden shrink-0 rounded-full bg-black/20 px-1.5 py-0.5 text-[9px] font-semibold sm:inline-block" style={{ color: "var(--bar-ink)", fontSize: Math.max(9, Math.round(metrics.labelPx * 0.82)) }}>

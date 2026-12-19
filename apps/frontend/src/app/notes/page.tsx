@@ -32,7 +32,7 @@ function NotesWorkspace() {
   }, [searchParams]);
 
   return (
-    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-base pt-safe pb-safe">
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-base pt-safe pb-safe pl-safe pr-safe">
       <header className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-surface px-4">
         <div className="flex items-center gap-2">
           <button

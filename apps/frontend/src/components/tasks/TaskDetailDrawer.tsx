@@ -1198,7 +1198,12 @@ function DrawerShell({ onClose, title, dimmed, resizeKey, children }: DrawerShel
         className={`slide-in-right relative flex h-full w-full flex-col border-l border-border bg-surface shadow-lg sm:max-w-[92vw] ${
           resize.isEnabled ? "" : "sm:w-[400px]"
         }`}
-        style={resize.isEnabled ? { width: resize.width } : undefined}
+        style={{
+          ...(resize.isEnabled ? { width: resize.width } : {}),
+          paddingTop: "var(--safe-top, 0px)",
+          paddingLeft: "var(--safe-left, 0px)",
+          paddingRight: "var(--safe-right, 0px)",
+        }}
       >
         {resize.isEnabled && (
           <div

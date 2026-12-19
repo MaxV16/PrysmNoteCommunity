@@ -473,14 +473,26 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
      native safe inset variables in CSS px, and we take whichever is larger. */
   :root {
     --safe-top: max(env(safe-area-inset-top, 0px), var(--native-safe-top, 0px));
-    --safe-right: max(env(safe-area-inset-right, 0px), var(--native-safe-right, 0px));
+    /* Curved phone screens report zero displayCutout insets even though the
+       glass bends over the outermost pixels. Reserve a small edge gutter on
+       phones so controls and timeline task labels never sit under the curve. */
+    --safe-right: max(env(safe-area-inset-right, 0px), var(--native-safe-right, 0px), var(--edge-gutter, 0px));
     --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--native-safe-bottom, 0px));
-    --safe-left: max(env(safe-area-inset-left, 0px), var(--native-safe-left, 0px));
+    --safe-left: max(env(safe-area-inset-left, 0px), var(--native-safe-left, 0px), var(--edge-gutter, 0px));
+  }
+  @media (max-width: 767px) {
+    :root { --edge-gutter: clamp(12px, 3.2vw, 18px); }
   }
   .pt-safe { padding-top: var(--safe-top); }
   .pb-safe { padding-bottom: var(--safe-bottom); }
   .pl-safe { padding-left: var(--safe-left); }
   .pr-safe { padding-right: var(--safe-right); }
+  .px-safe { padding-left: var(--safe-left); padding-right: var(--safe-right); }
+  /* Scale the floating bottom isle with the device interface size. */
+  .mobile-isle svg {
+    width: calc(1rem * var(--ui-scale, 1));
+    height: calc(1rem * var(--ui-scale, 1));
+  }
   .p-safe {
     padding: max(var(--safe-top), 1rem) max(var(--safe-right), 1rem)
       max(var(--safe-bottom), 1rem) max(var(--safe-left), 1rem);

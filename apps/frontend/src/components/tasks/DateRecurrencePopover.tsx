@@ -276,7 +276,7 @@ export function DateRecurrencePopover({
           role="dialog"
           aria-modal="true"
           aria-label="Set reminder"
-          className="absolute inset-x-0 bottom-0 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-2xl border border-border bg-surface pb-safe shadow-lg"
+          className="absolute inset-x-0 bottom-0 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-2xl border border-border bg-surface pb-safe pl-safe pr-safe shadow-lg"
           onClick={(e) => e.stopPropagation()}
         >
           {body}
