@@ -15,6 +15,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy } from "@dnd-kit/sortable";
 import { api } from "@/lib/api";
+import { useToast } from "@/lib/toast-context";
 import type { Task, TaskStatus } from "@/types/task";
 import type { BoardSection } from "@/lib/board-sections";
 import { useAppStore } from "@/stores/app-store";
@@ -172,6 +173,7 @@ function BoardGroup({
 }
 
 export function BoardView({ tasks }: BoardViewProps) {
+  const { showToast } = useToast();
   const allTasks = useAppStore((s) => s.tasks);
   const setSelectedTaskId = useAppStore((s) => s.setSelectedTaskId);
   const setTasks = useAppStore((s) => s.setTasks);
@@ -260,11 +262,14 @@ export function BoardView({ tasks }: BoardViewProps) {
   const handleToggleSubtask = useCallback(
     async (sub: Task) => {
       const next = sub.status === "done" ? "todo" : "done";
-      // Optimistic store write; updateTask's refetch reconciles shortly after.
-      setTasks(allTasks.map((t) => (t.id === sub.id ? { ...t, status: next } : t)));
-      await updateTask(sub.id, { status: next });
+      // updateTask owns the optimistic write and rollback.
+      try {
+        await updateTask(sub.id, { status: next });
+      } catch {
+        showToast("Could not update the subtask", "error");
+      }
     },
-    [allTasks, setTasks, updateTask]
+    [updateTask, showToast]
   );
 
   const handleToggleTask = useCallback(
@@ -280,10 +285,13 @@ export function BoardView({ tasks }: BoardViewProps) {
           celebrate();
         }
       }
-      setTasks(allTasks.map((t) => (t.id === task.id ? { ...t, status: next } : t)));
-      await updateTask(task.id, { status: next });
+      try {
+        await updateTask(task.id, { status: next });
+      } catch {
+        showToast("Could not update the task", "error");
+      }
     },
-    [allTasks, setTasks, soundOn, rewardsOn, updateTask]
+    [soundOn, rewardsOn, updateTask, showToast]
   );
 
   // Open the board creation modal, scoped to a column. `full` hosts the rich

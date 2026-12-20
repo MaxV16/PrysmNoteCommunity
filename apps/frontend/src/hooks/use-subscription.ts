@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export type SubscriptionStatus = {
   tier: string;
@@ -141,6 +141,12 @@ export function useSubscription(authKey?: string | null): SubscriptionValue {
   const [sub, setSub] = useState<SubscriptionStatus>(FREE_SUBSCRIPTION);
   const [loading, setLoading] = useState(true);
   const [resolved, setResolved] = useState(false);
+  const requestSeqRef = useRef(0);
+  const authKeyRef = useRef(authKey);
+  authKeyRef.current = authKey;
+  useEffect(() => {
+    requestSeqRef.current += 1;
+  }, [authKey]);
 
   // Hydrate the last authoritative status on mount / user change so a Premium
   // user's page renders unlocked instantly, before the network call returns.
@@ -163,6 +169,7 @@ export function useSubscription(authKey?: string | null): SubscriptionValue {
     // Nothing to fetch without a signed-in user: `/api/ee/billing/status` only
     // ever answers 401 there, which used to log console errors on every public
     // page. Resolve straight to the free tier instead.
+    const seq = ++requestSeqRef.current;
     if (!authKey) {
       setSub(FREE_SUBSCRIPTION);
       setResolved(true);
@@ -172,6 +179,9 @@ export function useSubscription(authKey?: string | null): SubscriptionValue {
     setLoading(true);
     try {
       const s = await fetchStatus();
+      // Ignore responses for a previous account / superseded request: a slow
+      // logout or login refresh must not overwrite the current user's plan.
+      if (seq !== requestSeqRef.current || authKeyRef.current !== authKey) return;
       // null == transient failure: keep the last known status so a momentary
       // 429/5xx never locks a Premium user out of their features.
       if (s) {
@@ -180,7 +190,9 @@ export function useSubscription(authKey?: string | null): SubscriptionValue {
         writeCachedStatus(authKey, s);
       }
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current && authKeyRef.current === authKey) {
+        setLoading(false);
+      }
     }
   }, [authKey]);
 

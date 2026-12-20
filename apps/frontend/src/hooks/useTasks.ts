@@ -117,6 +117,27 @@ const SNAPSHOT_MAX_PAGES = 10;
 const TASK_MAX_PAGES = 60;
 let fullSnapshotLoaded = false;
 
+/** Drop all module-level sync state so a different account starts clean. */
+export function resetTaskSyncState(): void {
+  fetchSeq += 1;
+  loadedRangeRef = null;
+  syncCursor = null;
+  forceSnapshot = false;
+  fullSnapshotLoaded = false;
+  if (reconcileTimer) {
+    clearTimeout(reconcileTimer);
+    reconcileTimer = null;
+  }
+  if (cachePersistTimer) {
+    clearTimeout(cachePersistTimer);
+    cachePersistTimer = null;
+  }
+  cachedTasksRef = null;
+  cacheSeedTasks = null;
+  cacheSeedCursor = null;
+  cacheSeeded = true;
+}
+
 async function fetchTaskSnapshot(seq: number): Promise<Task[] | null> {
   // Page fully on the first load, and again whenever the store is empty (a
   // logout clears it) or a restore explicitly asked for a clean pass, so a
@@ -324,7 +345,7 @@ export function useTasks() {
           advanceCursor(changes);
         }
       }
-      if (forceSnapshot || !fullSnapshotLoaded) {
+      if (forceSnapshot || !fullSnapshotLoaded || store.tasks.length === 0) {
         const data = await fetchTaskSnapshot(seq);
         if (seq === fetchSeq && data) {
           store.mergeTasks(data);

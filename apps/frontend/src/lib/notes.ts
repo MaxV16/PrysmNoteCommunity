@@ -298,13 +298,17 @@ export async function syncNotesFromServer(): Promise<void> {
     const server = await api.get<ServerNote[]>("/notes/").catch(() => null);
     if (!server) return;
 
-    // Push pending offline deletions. The durable `deletedIds` tombstones
-    // (retired only once the server confirms the note is gone, further below)
-    // keep the snapshot we just took, which was captured before these deletes
-    // landed, from bringing the notes back.
-    for (const id of unsyncedDeletes) {
-      await api.delete(`/notes/${encodeURIComponent(id)}`).catch(() => {});
-      knownServerIds.delete(id);
+    // Push pending offline deletions AND re-send deletes for durable tombstones
+    // the server still reports. Relying on the in-memory unsyncedDeletes set
+    // dropped the DELETE when the app closed during the 600ms debounce, leaving
+    // the note hidden locally forever while it stayed on the server.
+    const serverAllIds = new Set(server.map((n) => n.id));
+    const pendingDeletes = new Set([...unsyncedDeletes, ...deletedIds]);
+    for (const id of pendingDeletes) {
+      if (serverAllIds.has(id)) {
+        await api.delete(`/notes/${encodeURIComponent(id)}`).catch(() => {});
+        knownServerIds.delete(id);
+      }
     }
     unsyncedDeletes.clear();
 
@@ -341,7 +345,6 @@ export async function syncNotesFromServer(): Promise<void> {
 
     // Retire a tombstone only once the server snapshot confirms the note is
     // gone. Until then it must survive so a stale snapshot stays filtered.
-    const serverAllIds = new Set(server.map((n) => n.id));
     for (const id of [...deletedIds]) {
       if (!serverAllIds.has(id)) deletedIds.delete(id);
     }
@@ -628,4 +631,21 @@ export function subscribeNativeStickyNoteMinimized(callback: (data: { noteId: st
   if (!bridge?.sticky?.onNoteMinimized) return () => {};
   bridge.sticky.onNoteMinimized(callback);
   return () => {};
+}
+
+/** Clear in-memory note state (called on account change). */
+export function resetNotesState(): void {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  if (pushTimer) {
+    clearTimeout(pushTimer);
+    pushTimer = null;
+  }
+  notes = [];
+  deletedIds.clear();
+  knownServerIds.clear();
+  unsyncedDeletes.clear();
+  emit();
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { parseLocalDate } from "./utils";
+
 export type RecurrenceFrequency = "daily" | "weekly" | "monthly" | "yearly";
 
 export interface CustomRecurrence {
@@ -145,7 +147,7 @@ const WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
  * e.g. "Weekly (Thu)", "Monthly (20th)", "Yearly (20 Aug)".
  */
 export function recurrencePresetLabel(key: "daily" | "weekly" | "monthly" | "yearly" | "weekday", iso: string): string {
-  const day = new Date(iso);
+  const day = parseLocalDate(iso);
   switch (key) {
     case "daily":
       return "Daily";

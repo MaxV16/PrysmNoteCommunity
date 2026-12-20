@@ -121,10 +121,14 @@ pub async fn generate_and_store_embedding(
 
     // Unchanged text already has an embedding: skip the provider call.
     {
-        let Ok(mut conn) = pool.acquire().await else {
+        let Ok(mut tx) = pool.begin().await else {
             return;
         };
-        if let Some(current) = existing_hash(&mut conn, task_id).await {
+        if crate::db::set_rls_user(&mut tx, user_id, "").await.is_err() {
+            return;
+        }
+        let current = existing_hash(&mut *tx, task_id).await;
+        if let Some(current) = current {
             if current.as_deref() == Some(hash.as_str()) {
                 return;
             }
@@ -139,8 +143,15 @@ pub async fn generate_and_store_embedding(
         }
     };
 
-    if let Ok(mut conn) = pool.acquire().await {
-        let _ = store_embedding(&mut conn, task_id, &embedding, Some(&hash)).await;
+    if let Ok(mut tx) = pool.begin().await {
+        if crate::db::set_rls_user(&mut tx, user_id, "").await.is_ok() {
+            if store_embedding(&mut *tx, task_id, &embedding, Some(&hash))
+                .await
+                .is_ok()
+            {
+                let _ = tx.commit().await;
+            }
+        }
     }
 }
 

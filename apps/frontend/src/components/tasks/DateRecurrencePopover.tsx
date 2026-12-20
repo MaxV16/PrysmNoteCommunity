@@ -52,8 +52,8 @@ interface RecurrencePreset {
 const RECURRENCE_PRESETS: RecurrencePreset[] = [
   { labelKey: "daily", build: () => "FREQ=DAILY" },
   { labelKey: "weekly", build: (d: string) => `FREQ=WEEKLY;BYDAY=${weekdayFromIso(d)}` },
-  { labelKey: "monthly", build: (d: string) => `FREQ=MONTHLY;BYMONTHDAY=${new Date(d).getDate()}` },
-  { labelKey: "yearly", build: (d: string) => `FREQ=YEARLY;BYMONTHDAY=${new Date(d).getDate()}` },
+  { labelKey: "monthly", build: (d: string) => `FREQ=MONTHLY;BYMONTHDAY=${parseLocalDate(d).getDate()}` },
+  { labelKey: "yearly", build: (d: string) => `FREQ=YEARLY;BYMONTHDAY=${parseLocalDate(d).getDate()}` },
   { labelKey: "weekday", build: () => "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" },
 ];
 
@@ -250,7 +250,7 @@ export function DateRecurrencePopover({
                 freq: custom.freq,
                 interval: custom.interval,
                 byDay: custom.byDay,
-                dayOfMonth: due ? new Date(due).getDate() : start ? new Date(start).getDate() : undefined,
+                dayOfMonth: due ? parseLocalDate(due).getDate() : start ? parseLocalDate(start).getDate() : undefined,
                 skipWeekends: custom.skipWeekends,
               });
               commit(r);

@@ -1131,12 +1131,14 @@ async fn pull(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<
     let refresh = decrypt_token(&key, refresh.as_deref().unwrap_or(""));
     let _ = &refresh;
 
-    let mut conn = state.pool.acquire().await.map_err(db_error)?;
-    let _ = db::set_rls_user(&mut conn, user.user_id, "").await;
-    let ids = get_user_calendar_ids(&mut conn, user.user_id)
+    let mut tx = state.pool.begin().await.map_err(db_error)?;
+    db::set_rls_user(&mut tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    drop(conn);
+    let ids = get_user_calendar_ids(&mut *tx, user.user_id)
+        .await
+        .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
 
     let result = pull_and_import_events(&state.pool, &key, user.user_id, &access, ids).await;
 

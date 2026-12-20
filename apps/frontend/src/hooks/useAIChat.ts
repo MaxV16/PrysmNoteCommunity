@@ -319,6 +319,7 @@ export function useAIChat() {
   const rawRef = useRef("");
   const backgroundPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const backgroundPollStartRef = useRef<number>(0);
+  const loadSessionSeqRef = useRef(0);
   const loadSessionRef = useRef<typeof loadSession>(async () => {});
 
   const stopBackgroundPoll = useCallback(() => {
@@ -429,12 +430,16 @@ export function useAIChat() {
 
   const loadSession = useCallback(
     async (sid: string) => {
+      const seq = ++loadSessionSeqRef.current;
       sessionIdRef.current = sid;
       setStoredSessionId(sid);
+      const stale = () => seq !== loadSessionSeqRef.current || sessionIdRef.current !== sid;
       try {
         const res = await fetch(`${API_URL}/ai/conversations/${sid}`, { credentials: "include" });
+        if (stale()) return;
         if (res.ok) {
           const history = await res.json();
+          if (stale()) return;
           const msgs: ChatMessage[] = history.map((h: { role: string; content: string; created_at: string }) => ({
             id: crypto.randomUUID(),
             role: h.role,
@@ -446,7 +451,7 @@ export function useAIChat() {
           setChatMessages([]);
         }
       } catch {
-        setChatMessages([]);
+        if (!stale()) setChatMessages([]);
       }
     },
     [setChatMessages]
@@ -503,7 +508,12 @@ export function useAIChat() {
 
   const newChat = useCallback(
     async () => {
+      // Cancel any in-flight stream/poll so it cannot append to the new chat.
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setIsLoading(false);
       stopBackgroundPoll();
+      loadSessionSeqRef.current += 1;
       // Start a brand-new session. Prior server sessions (and their history)
       // are left intact so they stay listed in the history panel.
       sessionIdRef.current = crypto.randomUUID();
@@ -514,6 +524,13 @@ export function useAIChat() {
   );
 
   const clearActiveSession = useCallback(async () => {
+    // Stop the active stream/poll before deleting the session, otherwise a
+    // still-running turn writes into the fresh chat.
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setIsLoading(false);
+    stopBackgroundPoll();
+    loadSessionSeqRef.current += 1;
     // Hard-delete the active server session (and, server-side, any durable
     // memory facts extracted from it), then start fresh - mirrors the X on a
     // history row. No orphan rows or dangling "life" facts are left behind.
@@ -528,7 +545,7 @@ export function useAIChat() {
     sessionIdRef.current = crypto.randomUUID();
     setStoredSessionId(sessionIdRef.current);
     setChatMessages([]);
-  }, [setChatMessages]);
+  }, [setChatMessages, stopBackgroundPoll]);
 
   const fetchSessions = useCallback(async () => {
     try {

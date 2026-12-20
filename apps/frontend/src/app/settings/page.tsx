@@ -765,8 +765,35 @@ export default function SettingsPage() {
           return;
         }
         if (!window.confirm(`Import ${tasks.length} tasks? This will overwrite current data.`)) return;
-        const store = useAppStore.getState();
-        store.setTasks(tasks);
+        const createFields = [
+          "title", "description", "status", "priority", "start_date", "due_date",
+          "start_time", "end_time", "is_all_day", "estimated_minutes",
+          "recurrence_rule", "recurrence_end_date", "is_archived",
+        ];
+        const payload = tasks.map((task) => {
+          const rec = task as unknown as Record<string, unknown>;
+          const row: Record<string, unknown> = { title: rec.title };
+          for (const key of createFields) {
+            if (key in rec && rec[key] !== undefined) row[key] = rec[key];
+          }
+          return row;
+        });
+        // Persist the imported rows through the API before clearing the old
+        // ones: the previous implementation only patched the Zustand store and
+        // reloaded, so the import vanished immediately.
+        for (let i = 0; i < payload.length; i += 50) {
+          await api.post("/tasks/batch", { tasks: payload.slice(i, i + 50) });
+        }
+        const existingIds: string[] = [];
+        for (let offset = 0; offset < 20000; offset += 200) {
+          const page = await api.get<Task[]>(`/tasks/?limit=200&offset=${offset}`);
+          if (!Array.isArray(page) || page.length === 0) break;
+          for (const task of page) existingIds.push(task.id);
+          if (page.length < 200) break;
+        }
+        for (let i = 0; i < existingIds.length; i += 100) {
+          await api.post("/tasks/batch-delete", { task_ids: existingIds.slice(i, i + 100) });
+        }
         alert("Import complete! Reloading...");
         window.location.reload();
       } catch {

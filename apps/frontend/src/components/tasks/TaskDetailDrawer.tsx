@@ -85,7 +85,7 @@ const STATUS_OPTIONS = [
 
 function formatDateRange(task: Task): string | null {
   if (!task.start_date && !task.due_date) return null;
-  const fmt = (d: string) => formatDate(new Date(d + "T00:00:00"), { includeYear: false });
+  const fmt = (d: string) => formatDate(d, { includeYear: false });
   let range: string;
   if (task.start_date && task.due_date && task.start_date !== task.due_date) {
     range = `${fmt(task.start_date)} – ${fmt(task.due_date)}`;

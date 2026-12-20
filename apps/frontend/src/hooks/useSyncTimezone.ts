@@ -4,11 +4,12 @@ import { useEffect, useRef } from "react";
 import { isValidTimeZone } from "@/lib/dates";
 
 const PRYSM_TZ_KEY = "prysm_tz";
+const PRYSM_TZ_AUTO_KEY = "prysm_tz_auto";
 
 /** Read the stored timezone which may be JSON-encoded (settings page) or raw. */
-function readStoredTimezone(): string | null {
+function readStoredTimezone(key: string = PRYSM_TZ_KEY): string | null {
   try {
-    const raw = localStorage.getItem(PRYSM_TZ_KEY);
+    const raw = localStorage.getItem(key);
     if (raw === null) return null;
     try {
       const parsed = JSON.parse(raw);
@@ -38,11 +39,24 @@ export function useSyncTimezone(): void {
     if (!detected) return;
 
     const stored = readStoredTimezone();
-    if (stored === detected) return;
+    const lastAuto = readStoredTimezone(PRYSM_TZ_AUTO_KEY);
+    // Never clobber a timezone the user picked manually: only fill a missing
+    // value, or follow the browser when the stored value is still the one we
+    // auto-detected last time.
+    if (stored && stored !== lastAuto) {
+      return;
+    }
+    if (stored === detected) {
+      try {
+        localStorage.setItem(PRYSM_TZ_AUTO_KEY, JSON.stringify(detected));
+      } catch {}
+      return;
+    }
 
     // Store JSON-encoded so it matches the settings page's encoding.
     try {
       localStorage.setItem(PRYSM_TZ_KEY, JSON.stringify(detected));
+      localStorage.setItem(PRYSM_TZ_AUTO_KEY, JSON.stringify(detected));
     } catch {}
 
     // Bust the date-prefs cache so newly formatted dates use the new timezone.

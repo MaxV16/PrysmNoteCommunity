@@ -141,7 +141,10 @@ export function MobileTaskActionBar({ sectionKind = "timeline" }: MobileTaskActi
       const patch: Record<string, unknown> = {};
       if (dateChanged) {
         if (moveDate) {
+          // Move both ends together: only setting start_date left a stale
+          // due_date behind (inverted range or old due date still shown).
           patch.start_date = moveDate;
+          if (current.due_date) patch.due_date = moveDate;
         } else {
           // The picker was seeded from start_date OR due_date, so clearing must
           // null both or the task would still show a date.

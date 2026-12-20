@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { calendarOffset, weekdayHeaders } from "@/lib/dates";
+import { parseLocalDate } from "@/lib/utils";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -19,7 +20,7 @@ function toDateOnly(d: Date): string {
 }
 
 export function MonthCalendar({ value, onChange, accent = "var(--accent)" }: MonthCalendarProps) {
-  const parsed = useMemo(() => (value ? new Date(value) : null), [value]);
+  const parsed = useMemo(() => (value ? parseLocalDate(value) : null), [value]);
   const [viewYear, setViewYear] = useState(() => parsed?.getFullYear() ?? new Date().getFullYear());
   const [viewMonth, setViewMonth] = useState(() => (parsed ? parsed.getMonth() : new Date().getMonth()));
 

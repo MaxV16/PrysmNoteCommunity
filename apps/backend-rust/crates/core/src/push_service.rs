@@ -6,10 +6,10 @@
 //! the configured PEM private key. Only the openssl crate is used, mirroring the
 //! Python implementation's reliance on `cryptography` (no extra Web Push crate).
 //!
-//! The wire format is replicated byte-for-byte, including the Python key-id
-//! length quirk of writing `len(ecdh_public) + 1` while appending the 65-byte
-//! uncompressed point itself.
+//! The body follows RFC 8188 record encryption and the RFC 8291 key
+//! derivation so browser push services can decrypt it.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use base64::engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD};
@@ -17,6 +17,7 @@ use base64::Engine as _;
 use openssl::bn::BigNumContext;
 use openssl::derive::Deriver;
 use openssl::ec::{EcGroup, EcKey, EcPoint, PointConversionForm};
+use openssl::ecdsa::EcdsaSig;
 use openssl::hash::MessageDigest;
 use openssl::nid::Nid;
 use openssl::pkey::{PKey, Private};
@@ -188,9 +189,16 @@ fn encrypt_payload(plaintext: &[u8], p256dh: &str, auth: &str) -> Result<Vec<u8>
 
     let auth_secret = b64url_decode(auth)?;
 
-    let prk = hkdf_sha256(&auth_secret, &salt, b"Content-Encoding: auth\x00", 32);
-    let cek = hkdf_sha256(&prk, &ecdh_secret, b"Content-Encoding: aes128gcm\x00", 16);
-    let nonce = hkdf_sha256(&prk, &ecdh_secret, b"Content-Encoding: nonce\x00", 12);
+    // RFC 8291: PRK_key = HKDF-Extract(auth_secret, ecdh_secret), then
+    // IKM = HKDF-Expand(PRK_key, "WebPush: info" || 0x00 || ua_public || as_public).
+    let mut key_info = Vec::with_capacity(14 + 1 + peer_bytes.len() + ecdh_public.len());
+    key_info.extend_from_slice(b"WebPush: info\x00");
+    key_info.extend_from_slice(&peer_bytes);
+    key_info.extend_from_slice(&ecdh_public);
+    let ikm = hkdf_sha256(&ecdh_secret, &auth_secret, &key_info, 32);
+    // RFC 8188: encryption keys are derived from the body salt and IKM.
+    let cek = hkdf_sha256(&ikm, &salt, b"Content-Encoding: aes128gcm\x00", 16);
+    let nonce = hkdf_sha256(&ikm, &salt, b"Content-Encoding: nonce\x00", 12);
 
     let mut padded = plaintext.to_vec();
     padded.push(0x02);
@@ -199,7 +207,7 @@ fn encrypt_payload(plaintext: &[u8], p256dh: &str, auth: &str) -> Result<Vec<u8>
     let mut out = Vec::with_capacity(16 + 4 + 1 + ecdh_public.len() + ciphertext.len());
     out.extend_from_slice(&salt);
     out.extend_from_slice(&HEADER_RS.to_be_bytes());
-    out.push((ecdh_public.len() + 1) as u8);
+    out.push(ecdh_public.len() as u8);
     out.extend_from_slice(&ecdh_public);
     out.extend_from_slice(&ciphertext);
     Ok(out)
@@ -236,9 +244,24 @@ fn sign_vapid_jwt(settings: &Settings) -> Result<String, String> {
     signer
         .update(signing_input.as_bytes())
         .map_err(|err| err.to_string())?;
-    let signature = signer.sign_to_vec().map_err(|err| err.to_string())?;
+    let der = signer.sign_to_vec().map_err(|err| err.to_string())?;
+    // JWT ES256 signatures must be the raw 64-byte r || s pair, not DER.
+    let sig = EcdsaSig::from_der(&der).map_err(|err| err.to_string())?;
+    let mut raw = sig.r().to_vec_padded(32).map_err(|err| err.to_string())?;
+    raw.extend_from_slice(&sig.s().to_vec_padded(32).map_err(|err| err.to_string())?);
 
-    Ok(format!("{header}.{claims}.{}", b64url_encode(&signature)))
+    Ok(format!("{header}.{claims}.{}", b64url_encode(&raw)))
+}
+
+/// Shared client keeps the TLS connection pool warm across push messages.
+fn push_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
 }
 
 /// Send a Web Push message. Returns `Sent`, `Stale` (dead subscription, delete
@@ -260,11 +283,7 @@ pub async fn send_push(
         let public = vapid_public_bytes(settings)?;
         let authorization = format!("vapid t={jwt}, k={}", b64url_encode(&public));
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .build()
-            .map_err(|err| err.to_string())?;
-        let response = client
+        let response = push_client()
             .post(endpoint)
             .header("Authorization", authorization)
             .header("Content-Encoding", "aes128gcm")
@@ -358,9 +377,81 @@ mod tests {
         // salt(16) + rs(4) + keyid_len(1) + ecdh_public(65) + ciphertext(pt+1+16)
         assert_eq!(out.len(), 16 + 4 + 1 + 65 + plaintext.len() + 1 + 16);
         assert_eq!(&out[16..20], &HEADER_RS.to_be_bytes());
-        assert_eq!(out[20], 66, "Python writes len(ecdh_public) + 1");
+        assert_eq!(out[20], 65, "key id length is the uncompressed point size");
         assert_eq!(out[21], 0x04, "uncompressed point marker");
         assert_eq!(&out[21..86].len(), &65usize);
+    }
+
+    #[test]
+    fn encrypt_payload_round_trips_with_rfc8291_derivation() {
+        let group = p256_group().unwrap();
+        let peer = EcKey::generate(&group).unwrap();
+        let mut ctx = BigNumContext::new().unwrap();
+        let peer_pub = peer
+            .public_key()
+            .to_bytes(&group, PointConversionForm::UNCOMPRESSED, &mut ctx)
+            .unwrap();
+        let p256dh = b64url_encode(&peer_pub);
+        let auth_bytes = [0x42u8; 16];
+        let auth = b64url_encode(&auth_bytes);
+        let plaintext = b"{\"title\":\"Reminder\"}";
+        let out = encrypt_payload(plaintext, &p256dh, &auth).unwrap();
+
+        let salt = &out[0..16];
+        let rs = u32::from_be_bytes(out[16..20].try_into().unwrap());
+        assert_eq!(rs, HEADER_RS);
+        let idlen = out[20] as usize;
+        let sender_pub = &out[21..21 + idlen];
+        let ciphertext = &out[21 + idlen..];
+
+        let sender_point = EcPoint::from_bytes(&group, sender_pub, &mut ctx).unwrap();
+        let sender_ec = EcKey::from_public_key(&group, &sender_point).unwrap();
+        let sender_pkey = PKey::from_ec_key(sender_ec).unwrap();
+        let own_pkey = PKey::from_ec_key(peer).unwrap();
+        let mut deriver = Deriver::new(&own_pkey).unwrap();
+        deriver.set_peer(&sender_pkey).unwrap();
+        let shared = deriver.derive_to_vec().unwrap();
+
+        let mut key_info = Vec::new();
+        key_info.extend_from_slice(b"WebPush: info\x00");
+        key_info.extend_from_slice(&peer_pub);
+        key_info.extend_from_slice(sender_pub);
+        let ikm = hkdf_sha256(&shared, &auth_bytes, &key_info, 32);
+        let cek = hkdf_sha256(&ikm, salt, b"Content-Encoding: aes128gcm\x00", 16);
+        let nonce = hkdf_sha256(&ikm, salt, b"Content-Encoding: nonce\x00", 12);
+
+        let cipher = Cipher::aes_128_gcm();
+        let mut crypter = Crypter::new(cipher, Mode::Decrypt, &cek, Some(&nonce)).unwrap();
+        crypter
+            .set_tag(&ciphertext[ciphertext.len() - 16..])
+            .unwrap();
+        let mut decrypted = vec![0u8; ciphertext.len() + cipher.block_size()];
+        let count = crypter
+            .update(&ciphertext[..ciphertext.len() - 16], &mut decrypted)
+            .unwrap();
+        let rest = crypter.finalize(&mut decrypted[count..]).unwrap();
+        decrypted.truncate(count + rest);
+        let mut expected = plaintext.to_vec();
+        expected.push(0x02);
+        assert_eq!(decrypted, expected);
+    }
+
+    #[test]
+    fn vapid_jwt_signature_is_raw_es256_pair() {
+        let (settings, _) = test_settings_with_key();
+        let jwt = sign_vapid_jwt(&settings).unwrap();
+        let parts: Vec<&str> = jwt.split('.').collect();
+        let signature = b64url_decode(parts[2]).unwrap();
+        assert_eq!(signature.len(), 64, "ES256 must be raw r || s");
+        let r = openssl::bn::BigNum::from_slice(&signature[..32]).unwrap();
+        let s = openssl::bn::BigNum::from_slice(&signature[32..]).unwrap();
+        let sig = EcdsaSig::from_private_components(r, s).unwrap();
+        let pkey = PKey::private_key_from_pem(settings.vapid_private_key.as_bytes()).unwrap();
+        let mut verifier = openssl::sign::Verifier::new(MessageDigest::sha256(), &pkey).unwrap();
+        verifier
+            .update(format!("{}.{}", parts[0], parts[1]).as_bytes())
+            .unwrap();
+        assert!(verifier.verify(&sig.to_der().unwrap()).unwrap());
     }
 
     #[test]

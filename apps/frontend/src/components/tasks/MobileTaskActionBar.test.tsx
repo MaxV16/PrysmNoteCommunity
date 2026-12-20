@@ -124,6 +124,23 @@ describe("MobileTaskActionBar", () => {
     );
   });
 
+  it("moves the due date too when the task already has one", async () => {
+    const task = { ...makeTask(), start_date: "2026-10-01", due_date: "2026-10-05" };
+    useAppStore.setState({ tasks: [task], mobileActionTaskId: task.id });
+
+    render(<MobileTaskActionBar />);
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    fireEvent.change(screen.getByLabelText(/Move to date/i), { target: { value: "2026-10-09" } });
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+
+    await waitFor(() =>
+      expect(h.updateTask).toHaveBeenCalledWith("t1", {
+        start_date: "2026-10-09",
+        due_date: "2026-10-09",
+      })
+    );
+  });
+
   it("does not toast success or call the API when nothing changed", async () => {
     const task = makeTask();
     useAppStore.setState({ tasks: [task], mobileActionTaskId: task.id });

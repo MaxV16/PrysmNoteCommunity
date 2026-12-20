@@ -435,18 +435,45 @@ pub async fn touch_activity(State(state): State<AppState>, req: Request, next: N
     res
 }
 
-/// Reject an access token whose `jti` is on the blacklist. Runs for every
-/// authenticated request (not just `/api/auth/me`), so a logged-out or
-/// password-changed token dies immediately instead of living out its 15-minute
-/// TTL. Unauthenticated requests pass through untouched; malformed tokens are
-/// left for the route's normal authentication to reject.
+/// Reject an access token whose `jti` is on the blacklist or whose `tv` claim
+/// no longer matches the user's `token_version`. Runs for every authenticated
+/// request (not just `/api/auth/me`), so a logged-out or password-changed token
+/// dies immediately instead of living out its 15-minute TTL. Unauthenticated
+/// requests pass through untouched; malformed tokens are left for the route's
+/// normal authentication to reject.
 pub async fn reject_revoked(State(state): State<AppState>, req: Request, next: Next) -> Response {
     if let Some(token) = auth::token_from_headers(req.headers()) {
         if let Ok(claims) = crate::jwt::decode(&state.settings.jwt_secret_key, &token) {
-            if claims.token_type == crate::jwt::ACCESS
-                && crate::revocation::is_revoked(&state.pool, &state.cache, &claims.jti, claims.exp)
+            let stale = if claims.token_type == crate::jwt::ACCESS {
+                if crate::revocation::is_revoked(&state.pool, &state.cache, &claims.jti, claims.exp)
                     .await
-            {
+                {
+                    true
+                } else if let Ok(user_id) = Uuid::parse_str(&claims.sub) {
+                    match crate::sql_query_scalar!(
+                        i32,
+                        "SELECT token_version FROM users WHERE id = $1",
+                    )
+                    .bind(user_id)
+                    .fetch_optional(&state.pool)
+                    .await
+                    {
+                        Ok(Some(version)) => version != claims.tv,
+                        Ok(None) => true,
+                        Err(err) => {
+                            // Match the revocation failure policy: a database
+                            // outage must not sign every user out.
+                            tracing::warn!(error = %err, "token version check failed");
+                            false
+                        }
+                    }
+                } else {
+                    true
+                }
+            } else {
+                false
+            };
+            if stale {
                 return crate::error::ApiError::Unauthorized(
                     "Could not validate credentials".to_string(),
                 )

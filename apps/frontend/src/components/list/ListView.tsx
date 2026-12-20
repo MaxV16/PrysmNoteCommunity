@@ -317,8 +317,8 @@ export function ListView() {
                     {(task.due_date || task.start_date) && (
                       <span className="mt-0.5 block truncate text-[10px] text-muted">
                         {task.due_date
-                          ? `${task.start_date && task.start_date !== task.due_date ? `From ${formatDate(new Date(task.start_date + "T00:00:00"), { includeYear: false })} ` : ""}Due ${formatDate(new Date(task.due_date + "T00:00:00"), { includeYear: false })}`
-                          : `From ${formatDate(new Date(task.start_date! + "T00:00:00"), { includeYear: false })}`}
+                          ? `${task.start_date && task.start_date !== task.due_date ? `From ${formatDate(task.start_date, { includeYear: false })} ` : ""}Due ${formatDate(task.due_date, { includeYear: false })}`
+                          : `From ${formatDate(task.start_date!, { includeYear: false })}`}
                         {taskTimeLabel(task) && ` · ${taskTimeLabel(task)}`}
                       </span>
                     )}

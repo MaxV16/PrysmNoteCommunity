@@ -32,14 +32,18 @@ export function useTags() {
 
   const deleteTag = useCallback(
     async (id: string) => {
+      const previous = useAppStore.getState().tags;
       removeTag(id);
       try {
         await api.delete(`/tags/${id}`);
-      } catch {
-        // tag delete failed silently - already removed from local state
+      } catch (error) {
+        // Restore the tag if the server refused the delete so it does not
+        // silently vanish until the next reload.
+        setTags(previous);
+        throw error;
       }
     },
-    [removeTag]
+    [removeTag, setTags]
   );
 
   return { tags, fetchTags, createTag, deleteTag };

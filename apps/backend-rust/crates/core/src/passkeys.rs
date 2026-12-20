@@ -461,7 +461,7 @@ async fn register_verify(
     };
 
     let credential_id = b64url_encode(verified.cred_id.as_ref());
-    if passkey::get_by_credential_id(&state.pool, &credential_id)
+    if passkey::get_by_credential_id(&state.system_pool, &credential_id)
         .await
         .map_err(db_error)?
         .is_some()
@@ -650,7 +650,7 @@ async fn login_verify(
     };
 
     let credential_id = b64url_encode(credential.raw_id.as_ref());
-    let stored = passkey::get_by_credential_id(&state.pool, &credential_id)
+    let stored = passkey::get_by_credential_id(&state.system_pool, &credential_id)
         .await
         .map_err(db_error)?;
     let stored = match stored {
@@ -693,9 +693,15 @@ async fn login_verify(
         }
     };
 
-    passkey::touch_after_auth(&state.pool, stored.id, result.counter() as i32, Utc::now())
-        .await
-        .map_err(db_error)?;
+    passkey::touch_after_auth(
+        &state.pool,
+        stored.id,
+        stored.user_id,
+        result.counter() as i32,
+        Utc::now(),
+    )
+    .await
+    .map_err(db_error)?;
 
     // Desktop deep-link handoff: mint a single-use code instead of cookies.
     if let Some(nonce) = req.desktop_nonce.as_deref() {

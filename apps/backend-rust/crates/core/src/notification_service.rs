@@ -249,7 +249,12 @@ pub async fn send_task_reminders(
            AND reminder_enabled = true \
            AND deleted_at IS NULL AND is_archived = false \
            AND status::text NOT IN ('done', 'cancelled') \
-           AND (reminder_email = true OR reminder_push = true) \
+           AND EXISTS ( \
+             SELECT 1 FROM user_notification_prefs p \
+             WHERE p.user_id = tasks.user_id \
+               AND ((tasks.reminder_email = true AND p.email_reminders = true) \
+                 OR (tasks.reminder_push = true AND p.push_enabled = true)) \
+           ) \
            AND NOT EXISTS ( \
              SELECT 1 FROM notification_logs l \
              WHERE l.task_id = tasks.id AND l.kind = 'task_reminder' \

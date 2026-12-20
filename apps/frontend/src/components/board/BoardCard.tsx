@@ -268,7 +268,7 @@ export function BoardCard({
           )}
           {task.due_date && (
             <span className="rounded-full bg-elevated px-2 py-0.5 text-[10px] text-muted">
-              {formatDate(new Date(task.due_date + "T00:00:00"), { includeYear: false })}
+              {formatDate(task.due_date, { includeYear: false })}
             </span>
           )}
           {task.tags && task.tags.length > 0 && (

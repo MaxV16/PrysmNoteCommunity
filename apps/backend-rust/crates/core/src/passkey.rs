@@ -4,6 +4,8 @@
 use crate::compat::DateTime;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
+
+use crate::db;
 use uuid::Uuid;
 
 /// A stored WebAuthn credential.
@@ -42,7 +44,10 @@ fn row_to_passkey(row: &PgRow) -> Passkey {
 /// List a user's passkeys, newest first (matches the Python list endpoint).
 pub async fn list_for_user(pool: &PgPool, user_id: Uuid) -> Result<Vec<Passkey>, sqlx::Error> {
     let sql = format!("SELECT {COLUMNS} FROM passkeys WHERE user_id = $1 ORDER BY created_at DESC");
-    let rows = sql_query!(&sql).bind(user_id).fetch_all(pool).await?;
+    let mut tx = pool.begin().await?;
+    db::set_rls_user(&mut tx, user_id, "").await?;
+    let rows = sql_query!(&sql).bind(user_id).fetch_all(&mut *tx).await?;
+    tx.commit().await?;
     Ok(rows.iter().map(row_to_passkey).collect())
 }
 
@@ -53,15 +58,20 @@ pub async fn get_for_user(
     user_id: Uuid,
 ) -> Result<Option<Passkey>, sqlx::Error> {
     let sql = format!("SELECT {COLUMNS} FROM passkeys WHERE id = $1 AND user_id = $2");
-    Ok(sql_query!(&sql)
+    let mut tx = pool.begin().await?;
+    db::set_rls_user(&mut tx, user_id, "").await?;
+    let row = sql_query!(&sql)
         .bind(id)
         .bind(user_id)
-        .fetch_optional(pool)
-        .await?
-        .map(|row| row_to_passkey(&row)))
+        .fetch_optional(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(row.map(|row| row_to_passkey(&row)))
 }
 
 /// Look up a credential by its base64url id (unauthenticated login path).
+/// MUST be called with the BYPASSRLS system pool: the caller has no user
+/// context yet, so the app pool would hide the row under FORCE RLS.
 pub async fn get_by_credential_id(
     pool: &PgPool,
     credential_id: &str,
@@ -76,10 +86,13 @@ pub async fn get_by_credential_id(
 
 /// Count how many passkeys a user has registered.
 pub async fn count_for_user(pool: &PgPool, user_id: Uuid) -> Result<i64, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    db::set_rls_user(&mut tx, user_id, "").await?;
     let row = sql_query!("SELECT COUNT(*) AS n FROM passkeys WHERE user_id = $1")
         .bind(user_id)
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(row.get("n"))
 }
 
@@ -99,6 +112,8 @@ pub async fn insert(
          (user_id, credential_id, public_key, sign_count, transports, aaguid, name) \
          VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING {COLUMNS}"
     );
+    let mut tx = pool.begin().await?;
+    db::set_rls_user(&mut tx, user_id, "").await?;
     let row = sql_query!(&sql)
         .bind(user_id)
         .bind(credential_id)
@@ -107,8 +122,9 @@ pub async fn insert(
         .bind(transports)
         .bind(aaguid)
         .bind(name)
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(row_to_passkey(&row))
 }
 
@@ -121,22 +137,28 @@ pub async fn rename(
 ) -> Result<Option<Passkey>, sqlx::Error> {
     let sql =
         format!("UPDATE passkeys SET name = $3 WHERE id = $1 AND user_id = $2 RETURNING {COLUMNS}");
-    Ok(sql_query!(&sql)
+    let mut tx = pool.begin().await?;
+    db::set_rls_user(&mut tx, user_id, "").await?;
+    let row = sql_query!(&sql)
         .bind(id)
         .bind(user_id)
         .bind(name)
-        .fetch_optional(pool)
-        .await?
-        .map(|row| row_to_passkey(&row)))
+        .fetch_optional(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(row.map(|row| row_to_passkey(&row)))
 }
 
 /// Delete one of a user's passkeys. Returns true when a row was removed.
 pub async fn delete(pool: &PgPool, id: Uuid, user_id: Uuid) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    db::set_rls_user(&mut tx, user_id, "").await?;
     let result = sql_query!("DELETE FROM passkeys WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(user_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(result.rows_affected() > 0)
 }
 
@@ -144,15 +166,22 @@ pub async fn delete(pool: &PgPool, id: Uuid, user_id: Uuid) -> Result<bool, sqlx
 pub async fn touch_after_auth(
     pool: &PgPool,
     id: Uuid,
+    user_id: Uuid,
     sign_count: i32,
     last_used_at: DateTime,
 ) -> Result<(), sqlx::Error> {
-    sql_query!("UPDATE passkeys SET sign_count = $2, last_used_at = $3 WHERE id = $1")
-        .bind(id)
-        .bind(sign_count)
-        .bind(last_used_at)
-        .execute(pool)
-        .await?;
+    let mut tx = pool.begin().await?;
+    db::set_rls_user(&mut tx, user_id, "").await?;
+    sql_query!(
+        "UPDATE passkeys SET sign_count = $2, last_used_at = $3 WHERE id = $1 AND user_id = $4"
+    )
+    .bind(id)
+    .bind(sign_count)
+    .bind(last_used_at)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -210,7 +239,7 @@ mod tests {
             .unwrap();
         assert_eq!(renamed.name.as_deref(), Some("Desktop"));
 
-        touch_after_auth(&pool, stored.id, 7, Utc::now())
+        touch_after_auth(&pool, stored.id, user.id, 7, Utc::now())
             .await
             .expect("touch");
         assert_eq!(

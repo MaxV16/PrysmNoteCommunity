@@ -176,6 +176,20 @@ CREATE INDEX IF NOT EXISTS ix_tags_user_name ON public.tags USING btree (user_id
 -- The workflow sweep reads every row for one preference key on the system pool.
 CREATE INDEX IF NOT EXISTS ix_user_preferences_key ON public.user_preferences USING btree (key);
 
+-- api_keys and task_embeddings were FORCE RLS with no policy, so the
+-- NOBYPASSRLS app role could neither read nor write BYOK keys and embeddings.
+ALTER TABLE public.api_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.api_keys FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS user_isolation ON public.api_keys;
+CREATE POLICY user_isolation ON public.api_keys USING ((user_id = public.rls_user_id())) WITH CHECK ((user_id = public.rls_user_id()));
+
+ALTER TABLE public.task_embeddings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.task_embeddings FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS user_isolation ON public.task_embeddings;
+CREATE POLICY user_isolation ON public.task_embeddings
+    USING ((EXISTS (SELECT 1 FROM public.tasks t WHERE t.id = task_embeddings.task_id AND t.user_id = public.rls_user_id())))
+    WITH CHECK ((EXISTS (SELECT 1 FROM public.tasks t WHERE t.id = task_embeddings.task_id AND t.user_id = public.rls_user_id())));
+
 -- Notes used to be keyed on the client-supplied id alone, so two accounts that
 -- happened to use the same id collided (the second insert failed). Every note
 -- query is already scoped by user_id, so the primary key belongs on

@@ -233,8 +233,8 @@ async fn list_items(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
-    let mut conn = state.pool.acquire().await.map_err(db_error)?;
-    db::set_rls_user(&mut conn, user.user_id, "")
+    let mut tx = state.pool.begin().await.map_err(db_error)?;
+    db::set_rls_user(&mut tx, user.user_id, "")
         .await
         .map_err(db_error)?;
     let rows = sql_query_as!(
@@ -244,9 +244,10 @@ async fn list_items(
         )
     )
     .bind(user.user_id)
-    .fetch_all(&mut *conn)
+    .fetch_all(&mut *tx)
     .await
     .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
     Ok(Json(json!(rows
         .iter()
         .map(serialize_item)
@@ -282,8 +283,8 @@ async fn create_item(
         remaining = principal;
     }
 
-    let mut conn = state.pool.acquire().await.map_err(db_error)?;
-    db::set_rls_user(&mut conn, user.user_id, "")
+    let mut tx = state.pool.begin().await.map_err(db_error)?;
+    db::set_rls_user(&mut tx, user.user_id, "")
         .await
         .map_err(db_error)?;
     let row = sql_query_as!(ItemRow, &format!(
@@ -318,9 +319,10 @@ async fn create_item(
     .bind(parse_date_opt(&payload.settled_at)?)
     .bind(payload.receivable.unwrap_or(false))
     .bind(parse_uuid_opt(&payload.linked_task_id)?)
-    .fetch_one(&mut *conn)
+    .fetch_one(&mut *tx)
     .await
     .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
     Ok((StatusCode::CREATED, Json(serialize_item(&row))).into_response())
 }
 
@@ -331,14 +333,15 @@ async fn get_item(
 ) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
     let id = require_uuid(&item_id)?;
-    let mut conn = state.pool.acquire().await.map_err(db_error)?;
-    db::set_rls_user(&mut conn, user.user_id, "")
+    let mut tx = state.pool.begin().await.map_err(db_error)?;
+    db::set_rls_user(&mut tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let row = fetch_item(&mut conn, user.user_id, id)
+    let row = fetch_item(&mut *tx, user.user_id, id)
         .await
         .map_err(db_error)?
         .ok_or_else(|| ApiError::NotFound("Item not found".to_string()))?;
+    tx.commit().await.map_err(db_error)?;
     Ok(Json(serialize_item(&row)))
 }
 
@@ -465,19 +468,20 @@ async fn delete_item(
 ) -> Result<StatusCode, ApiError> {
     let user = require_user(&state, &headers)?;
     let id = require_uuid(&item_id)?;
-    let mut conn = state.pool.acquire().await.map_err(db_error)?;
-    db::set_rls_user(&mut conn, user.user_id, "")
+    let mut tx = state.pool.begin().await.map_err(db_error)?;
+    db::set_rls_user(&mut tx, user.user_id, "")
         .await
         .map_err(db_error)?;
     let result = sql_query!("DELETE FROM financial_items WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(user.user_id)
-        .execute(&mut *conn)
+        .execute(&mut *tx)
         .await
         .map_err(db_error)?;
     if result.rows_affected() == 0 {
         return Err(ApiError::NotFound("Item not found".to_string()));
     }
+    tx.commit().await.map_err(db_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -486,8 +490,8 @@ async fn list_debts(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
-    let mut conn = state.pool.acquire().await.map_err(db_error)?;
-    db::set_rls_user(&mut conn, user.user_id, "")
+    let mut tx = state.pool.begin().await.map_err(db_error)?;
+    db::set_rls_user(&mut tx, user.user_id, "")
         .await
         .map_err(db_error)?;
     let rows = sql_query_as!(
@@ -498,9 +502,10 @@ async fn list_debts(
     )
     )
     .bind(user.user_id)
-    .fetch_all(&mut *conn)
+    .fetch_all(&mut *tx)
     .await
     .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
     Ok(Json(json!(rows
         .iter()
         .map(serialize_item)
@@ -551,8 +556,8 @@ async fn list_transactions(
     uri: axum::extract::OriginalUri,
 ) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
-    let mut conn = state.pool.acquire().await.map_err(db_error)?;
-    db::set_rls_user(&mut conn, user.user_id, "")
+    let mut tx = state.pool.begin().await.map_err(db_error)?;
+    db::set_rls_user(&mut tx, user.user_id, "")
         .await
         .map_err(db_error)?;
 
@@ -571,7 +576,7 @@ async fn list_transactions(
             ))
             .bind(user.user_id)
             .bind(id)
-            .fetch_all(&mut *conn)
+            .fetch_all(&mut *tx)
             .await
             .map_err(db_error)?
         }
@@ -583,10 +588,11 @@ async fn list_transactions(
             )
         )
         .bind(user.user_id)
-        .fetch_all(&mut *conn)
+        .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?,
     };
+    tx.commit().await.map_err(db_error)?;
     Ok(Json(json!(rows
         .iter()
         .map(serialize_txn)
@@ -601,8 +607,8 @@ async fn create_transaction(
     let user = require_user(&state, &headers)?;
     let date = NaiveDate::parse_from_str(&payload.date, "%Y-%m-%d")
         .map_err(|_| ApiError::Unprocessable("date (YYYY-MM-DD) is required".to_string()))?;
-    let mut conn = state.pool.acquire().await.map_err(db_error)?;
-    db::set_rls_user(&mut conn, user.user_id, "")
+    let mut tx = state.pool.begin().await.map_err(db_error)?;
+    db::set_rls_user(&mut tx, user.user_id, "")
         .await
         .map_err(db_error)?;
     let row = sql_query_as!(
@@ -618,9 +624,10 @@ async fn create_transaction(
     .bind(&payload.counterparty)
     .bind(&payload.description)
     .bind(&payload.category)
-    .fetch_one(&mut *conn)
+    .fetch_one(&mut *tx)
     .await
     .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
     Ok((StatusCode::CREATED, Json(serialize_txn(&row))).into_response())
 }
 
@@ -977,8 +984,8 @@ async fn list_receivables(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
-    let mut conn = state.pool.acquire().await.map_err(db_error)?;
-    db::set_rls_user(&mut conn, user.user_id, "")
+    let mut tx = state.pool.begin().await.map_err(db_error)?;
+    db::set_rls_user(&mut tx, user.user_id, "")
         .await
         .map_err(db_error)?;
     let rows = sql_query_as!(
@@ -989,9 +996,10 @@ async fn list_receivables(
         )
     )
     .bind(user.user_id)
-    .fetch_all(&mut *conn)
+    .fetch_all(&mut *tx)
     .await
     .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
     Ok(Json(json!(rows
         .iter()
         .map(serialize_item)
@@ -1003,8 +1011,8 @@ async fn list_upcoming_income(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let user = require_user(&state, &headers)?;
-    let mut conn = state.pool.acquire().await.map_err(db_error)?;
-    db::set_rls_user(&mut conn, user.user_id, "")
+    let mut tx = state.pool.begin().await.map_err(db_error)?;
+    db::set_rls_user(&mut tx, user.user_id, "")
         .await
         .map_err(db_error)?;
     let rows = sql_query_as!(
@@ -1015,7 +1023,7 @@ async fn list_upcoming_income(
     )
     )
     .bind(user.user_id)
-    .fetch_all(&mut *conn)
+    .fetch_all(&mut *tx)
     .await
     .map_err(db_error)?;
 
@@ -1041,6 +1049,7 @@ async fn list_upcoming_income(
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => std::cmp::Ordering::Equal,
     });
+    tx.commit().await.map_err(db_error)?;
     Ok(Json(json!(upcoming
         .into_iter()
         .map(|(_, v)| v)
@@ -1192,20 +1201,22 @@ pub async fn svc_link_finance_task(
     task_id: Option<Uuid>,
 ) -> Result<Value, ApiError> {
     let item = {
-        let mut conn = state.pool.acquire().await.map_err(db_error)?;
-        db::set_rls_user(&mut conn, user_id, "")
+        let mut tx = state.pool.begin().await.map_err(db_error)?;
+        db::set_rls_user(&mut tx, user_id, "")
             .await
             .map_err(db_error)?;
-        fetch_item(&mut *conn, user_id, id)
+        let item = fetch_item(&mut *tx, user_id, id)
             .await
             .map_err(db_error)?
-            .ok_or_else(|| ApiError::NotFound("Item not found".to_string()))?
+            .ok_or_else(|| ApiError::NotFound("Item not found".to_string()))?;
+        tx.commit().await.map_err(db_error)?;
+        item
     };
 
     let task_id = match task_id {
         Some(tid) => {
-            let mut conn = state.pool.acquire().await.map_err(db_error)?;
-            db::set_rls_user(&mut conn, user_id, "")
+            let mut tx = state.pool.begin().await.map_err(db_error)?;
+            db::set_rls_user(&mut tx, user_id, "")
                 .await
                 .map_err(db_error)?;
             let owned: Option<Uuid> = sql_query_scalar_infer!(
@@ -1213,9 +1224,10 @@ pub async fn svc_link_finance_task(
             )
             .bind(tid)
             .bind(user_id)
-            .fetch_optional(&mut *conn)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(db_error)?;
+            tx.commit().await.map_err(db_error)?;
             owned.ok_or_else(|| ApiError::NotFound("Task not found".to_string()))?
         }
         None => {

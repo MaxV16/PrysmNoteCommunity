@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useCallback, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import type { User } from "@/types/user";
 import { clearUserData } from "@/lib/clear-user-data";
 import { refreshSessionCookie, tryRefresh } from "@/lib/api";
@@ -85,6 +85,9 @@ function rememberUser(userId: string | undefined): void {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  // Bumped on every explicit login/register/logout so a slow boot-time
+  // `/auth/session` probe cannot apply its stale answer over the new session.
+  const authEpochRef = useRef(0);
 
   useIsoLayoutEffect(() => {
     const snapshot = readUserSnapshot();
@@ -95,6 +98,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const epoch = authEpochRef.current;
+    const stale = () => authEpochRef.current !== epoch;
     (async () => {
       // `/auth/session` answers 200 either way ("are you signed in?"), unlike
       // `/auth/me`, which replies 401 for a logged-out visitor. Public marketing
@@ -111,6 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       };
       try {
         const session = await readSession();
+        if (stale()) return;
         if (!session) {
           // Transient failure: preserve the seeded snapshot/user.
         } else if (session.authenticated && session.user) {
@@ -122,8 +128,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // transient 5xx/network error keeps the snapshot so a deploy-window
           // blip cannot log the user out.
           const outcome = await refreshSessionCookie();
+          if (stale()) return;
           if (outcome === "ok") {
             const retry = await readSession();
+            if (stale()) return;
             if (retry?.authenticated && retry.user) {
               rememberUserSnapshot(retry.user);
               setUser(retry.user);
@@ -138,6 +146,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             // from the actual refresh-token state, so only a definitive "no
             // access token and no usable refresh cookie" clears the user.
             const confirm = await readSession().catch(() => null);
+            if (stale()) return;
             if (confirm?.authenticated && confirm.user) {
               rememberUserSnapshot(confirm.user);
               setUser(confirm.user);
@@ -155,7 +164,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch {
         // Network error: keep the snapshot.
       }
-      setLoading(false);
+      if (!stale()) setLoading(false);
     })();
   }, []);
 
@@ -179,6 +188,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (prevUserId && prevUserId !== data.id) {
       clearUserData();
     }
+    authEpochRef.current += 1;
     rememberUser(data.id);
     rememberUserSnapshot(data as User);
     setUser(data as User);
@@ -219,6 +229,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (prevUserId && prevUserId !== data.id) {
         clearUserData();
       }
+      authEpochRef.current += 1;
       rememberUser(data.id);
       rememberUserSnapshot(data as User);
       setUser(data as User);
@@ -228,6 +239,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    authEpochRef.current += 1;
     await fetch(`${API_URL}/auth/logout`, { method: "POST", credentials: "include" }).catch(() => {});
     clearUserData();
     localStorage.removeItem(USER_ID_KEY);

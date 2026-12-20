@@ -7,6 +7,7 @@
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
+use crate::db;
 use crate::fernet;
 
 /// Columns selected for every `ApiKey` read.
@@ -36,8 +37,11 @@ fn row_to_key(row: &sqlx::postgres::PgRow) -> Result<ApiKey, sqlx::Error> {
 
 /// Every key owned by a user, newest first.
 pub async fn list_for_user(pool: &PgPool, user_id: Uuid) -> Result<Vec<ApiKey>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    db::set_rls_user(&mut tx, user_id, "").await?;
     let sql = format!("SELECT {COLUMNS} FROM api_keys WHERE user_id = $1 ORDER BY created_at DESC");
-    let rows = sql_query!(&sql).bind(user_id).fetch_all(pool).await?;
+    let rows = sql_query!(&sql).bind(user_id).fetch_all(&mut *tx).await?;
+    tx.commit().await?;
     rows.iter().map(row_to_key).collect()
 }
 
@@ -47,12 +51,15 @@ pub async fn get_by_provider(
     user_id: Uuid,
     provider: &str,
 ) -> Result<Option<ApiKey>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    db::set_rls_user(&mut tx, user_id, "").await?;
     let sql = format!("SELECT {COLUMNS} FROM api_keys WHERE user_id = $1 AND provider = $2");
     let row = sql_query!(&sql)
         .bind(user_id)
         .bind(provider)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await?;
+    tx.commit().await?;
     row.as_ref().map(row_to_key).transpose()
 }
 
@@ -62,14 +69,17 @@ pub async fn get_active_by_provider(
     user_id: Uuid,
     provider: &str,
 ) -> Result<Option<ApiKey>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    db::set_rls_user(&mut tx, user_id, "").await?;
     let sql = format!(
         "SELECT {COLUMNS} FROM api_keys WHERE user_id = $1 AND provider = $2 AND is_active = true"
     );
     let row = sql_query!(&sql)
         .bind(user_id)
         .bind(provider)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await?;
+    tx.commit().await?;
     row.as_ref().map(row_to_key).transpose()
 }
 
@@ -78,11 +88,17 @@ pub async fn get_active_for_user(
     pool: &PgPool,
     user_id: Uuid,
 ) -> Result<Option<ApiKey>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    db::set_rls_user(&mut tx, user_id, "").await?;
     let sql = format!(
         "SELECT {COLUMNS} FROM api_keys WHERE user_id = $1 AND is_active = true \
          ORDER BY created_at ASC LIMIT 1"
     );
-    let row = sql_query!(&sql).bind(user_id).fetch_optional(pool).await?;
+    let row = sql_query!(&sql)
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    tx.commit().await?;
     row.as_ref().map(row_to_key).transpose()
 }
 
@@ -114,8 +130,23 @@ pub async fn upsert(
 ) -> Result<(), fernet::FernetError> {
     let encrypted = fernet::encrypt(encryption_key, plaintext.as_bytes())?;
     let prefix: String = plaintext.chars().take(8).collect();
-    let existing = get_by_provider(pool, user_id, provider)
+    let mut tx = pool
+        .begin()
         .await
+        .map_err(|_| fernet::FernetError::InvalidToken)?;
+    db::set_rls_user(&mut tx, user_id, "")
+        .await
+        .map_err(|_| fernet::FernetError::InvalidToken)?;
+    let sql = format!("SELECT {COLUMNS} FROM api_keys WHERE user_id = $1 AND provider = $2");
+    let existing = sql_query!(&sql)
+        .bind(user_id)
+        .bind(provider)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| fernet::FernetError::InvalidToken)?
+        .as_ref()
+        .map(row_to_key)
+        .transpose()
         .map_err(|_| fernet::FernetError::InvalidToken)?;
     match existing {
         Some(key) => {
@@ -126,7 +157,7 @@ pub async fn upsert(
             .bind(key.id)
             .bind(encrypted.as_bytes())
             .bind(prefix)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(|_| fernet::FernetError::InvalidToken)?;
         }
@@ -139,11 +170,14 @@ pub async fn upsert(
             .bind(provider)
             .bind(encrypted.as_bytes())
             .bind(prefix)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
             .map_err(|_| fernet::FernetError::InvalidToken)?;
         }
     }
+    tx.commit()
+        .await
+        .map_err(|_| fernet::FernetError::InvalidToken)?;
     Ok(())
 }
 
@@ -157,11 +191,14 @@ pub fn decrypt(key: &ApiKey, encryption_key: &str) -> Result<String, fernet::Fer
 
 /// Delete the user's key by id. Returns false when no row matched.
 pub async fn delete(pool: &PgPool, user_id: Uuid, id: Uuid) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    db::set_rls_user(&mut tx, user_id, "").await?;
     let result = sql_query!("DELETE FROM api_keys WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(user_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(result.rows_affected() > 0)
 }
 
