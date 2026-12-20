@@ -1,7 +1,7 @@
 //! Passkey (WebAuthn credential) repository. Mirrors the Python `passkeys`
 //! table and the CRUD helpers in `routers/passkeys.py`. Runtime queries only.
 
-use crate::compat::{DateTime, Utc};
+use crate::compat::DateTime;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
@@ -159,6 +159,7 @@ pub async fn touch_after_auth(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compat::Utc;
 
     #[tokio::test]
     async fn insert_list_rename_delete_round_trips() {

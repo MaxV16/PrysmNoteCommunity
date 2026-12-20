@@ -725,7 +725,7 @@ async fn exchange_google(state: &AppState, code: &str) -> Result<Identity, ()> {
         .ok_or(())?
         .to_string();
 
-    let claims = verify_google_id_token(&client, &id_token, &s.google_client_id).await?;
+    let claims = verify_google_id_token(client, &id_token, &s.google_client_id).await?;
     let email = claims
         .get("email")
         .and_then(|v| v.as_str())

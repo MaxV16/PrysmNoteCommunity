@@ -510,7 +510,7 @@ export function useAIChat() {
       setStoredSessionId(sessionIdRef.current);
       setChatMessages([]);
     },
-    [setChatMessages]
+    [setChatMessages, stopBackgroundPoll]
   );
 
   const clearActiveSession = useCallback(async () => {
@@ -694,6 +694,11 @@ export function useAIChat() {
       };
 
       const finalizeAbortedAssistant = () => {
+        // Flush any coalesced token paint before checking the bubble: a fast
+        // stream can abort (or the user can hit stop) while the final tokens
+        // are still sitting in the timer, and dropping the bubble here would
+        // throw away a partial reply that actually arrived.
+        flushTokenPaint();
         // Keep whatever the model already streamed and flag it as stopped; only
         // drop the bubble when nothing arrived, so an empty placeholder never
         // renders a forever TypingIndicator. A non-empty partial is cached to
@@ -1028,7 +1033,7 @@ export function useAIChat() {
         }
       }
     },
-    [chatMessages]
+    [chatMessages, startBackgroundPoll]
   );
   sendViaBackendRef.current = sendViaBackend;
 

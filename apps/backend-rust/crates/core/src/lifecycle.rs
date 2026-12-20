@@ -340,7 +340,6 @@ pub fn touch_activity(state: &AppState, user_id: Uuid) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compat::TimeZone;
 
     fn at(days_ago: i64) -> DateTime {
         Utc.with_ymd_and_hms(2026, 10, 1, 12, 0, 0).unwrap()

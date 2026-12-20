@@ -3003,7 +3003,7 @@ mod tests {
         .await
         .unwrap();
         assert!(
-            returned_ids.len() as i64 >= window_children + 1,
+            returned_ids.len() as i64 > window_children,
             "expected template + {window_children} occurrences within the window, got {}",
             returned_ids.len()
         );

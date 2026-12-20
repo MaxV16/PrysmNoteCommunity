@@ -176,7 +176,7 @@ export function DesktopTitlebar() {
       attributeFilter: ["data-theme", "class", "style"],
     });
     return () => observer.disconnect();
-  }, [show, bridge]);
+  }, [show, bridge, nativeControls]);
 
   if (!show) return null;
 

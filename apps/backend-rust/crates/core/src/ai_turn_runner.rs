@@ -208,10 +208,7 @@ pub fn get_active_turn(user_id: Uuid) -> Option<Arc<TurnJob>> {
         Ok(m) => m,
         Err(poisoned) => poisoned.into_inner(),
     };
-    let job = match map.get(&user_id) {
-        Some(job) => job.clone(),
-        None => return None,
-    };
+    let job = map.get(&user_id)?.clone();
     if job.started_at.elapsed() > turn_deadline() {
         tracing::warn!(user = %user_id, "reaping stale AI turn past the deadline");
         job.request_cancel();

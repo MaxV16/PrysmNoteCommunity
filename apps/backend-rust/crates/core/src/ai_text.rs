@@ -961,7 +961,12 @@ pub fn normalize_reply_markdown(text: &str) -> String {
         .replace("\r\n", "\n")
         .replace('\r', "\n")
         .chars()
-        .filter(|c| !matches!(c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' | '\u{00AD}'))
+        .filter(|c| {
+            !matches!(
+                c,
+                '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' | '\u{00AD}'
+            )
+        })
         .map(|c| match c {
             '\u{00A0}' | '\u{202F}' => ' ',
             other => other,
@@ -1546,5 +1551,4 @@ mod tests {
         let fenced = "```\nfoo\u{2014}bar   baz\n```";
         assert_eq!(normalize_reply_markdown(fenced), fenced);
     }
-
 }

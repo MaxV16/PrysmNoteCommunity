@@ -177,7 +177,7 @@ pub(crate) async fn execute_tool_calls_outcome(
         }
         if name == "create_task" {
             let title = arg_str(&args, "title").unwrap_or("").trim().to_lowercase();
-            if !title.is_empty() && created_titles.iter().any(|t| *t == title) {
+            if !title.is_empty() && created_titles.contains(&title) {
                 results.push(tool_message(
                     call_id,
                     Value::String(obj_str(&json!({
@@ -2122,10 +2122,14 @@ async fn tool_reschedule_task(state: &AppState, user_id: Uuid, args: &Value) -> 
     let new_start_time = parse_time_arg(start_time_raw);
     let new_end_time = parse_time_arg(end_time_raw);
     if start_time_raw.is_some() && new_start_time.is_none() {
-        return ok_obj(json!({ "error": "new_start_time must be a clock time such as 10:00 or 10am" }));
+        return ok_obj(
+            json!({ "error": "new_start_time must be a clock time such as 10:00 or 10am" }),
+        );
     }
     if end_time_raw.is_some() && new_end_time.is_none() {
-        return ok_obj(json!({ "error": "new_end_time must be a clock time such as 11:00 or 11am" }));
+        return ok_obj(
+            json!({ "error": "new_end_time must be a clock time such as 11:00 or 11am" }),
+        );
     }
     let reason = arg_str(args, "reason").unwrap_or("").to_string();
 
@@ -3660,7 +3664,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn normalized_range_fills_a_single_bound_and_swaps_reversed_bounds() {
         let args = |from: &str, to: &str| {
             let mut map = Map::new();
@@ -4306,7 +4309,6 @@ mod tests {
         assert!(payload_is_error("Invalid arguments"));
     }
 
-    #[test]
     #[test]
     fn duration_days_makes_one_spanning_task() {
         // "make the dentist appointment last like 10 days" became ten tasks,

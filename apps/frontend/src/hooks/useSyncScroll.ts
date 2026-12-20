@@ -18,6 +18,9 @@ export function useSyncScroll(
 ) {
   const rafRef = useRef(0);
   const syncingRef = useRef(false);
+  // Serialize the caller's dependency values into a stable primitive so the
+  // effect can list it directly instead of spreading a dynamic array.
+  const depsKey = JSON.stringify(deps);
 
   useEffect(() => {
     const a = aRef.current;
@@ -46,5 +49,5 @@ export function useSyncScroll(
       b.removeEventListener("scroll", onBScroll);
       cancelAnimationFrame(rafRef.current);
     };
-  }, [aRef, bRef, ...deps]);
+  }, [aRef, bRef, depsKey]);
 }

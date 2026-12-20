@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { PopoverMenu } from "./PopoverMenu";
 
 export interface ChipSelectOption {
@@ -39,6 +39,7 @@ export function ChipSelect({
   className = "",
 }: ChipSelectProps) {
   const [open, setOpen] = useState(false);
+  const listboxId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const current = options.find((option) => option.value === value) ?? options[0];
 
@@ -50,6 +51,7 @@ export function ChipSelect({
         role="combobox"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listboxId : undefined}
         aria-label={ariaLabel ?? label}
         disabled={disabled}
         onClick={() => setOpen((prev) => !prev)}
@@ -82,7 +84,7 @@ export function ChipSelect({
         onClose={() => setOpen(false)}
         className="min-w-[11rem]"
       >
-        <div role="listbox" aria-label={ariaLabel ?? label}>
+        <div id={listboxId} role="listbox" aria-label={ariaLabel ?? label}>
           {options.map((option) => {
             const selected = option.value === value;
             return (

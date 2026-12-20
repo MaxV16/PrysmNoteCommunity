@@ -339,7 +339,7 @@ export function useTasks() {
     if (loadedRangeRef) {
       await fetchRange(loadedRangeRef.from, loadedRangeRef.to);
     }
-  }, [mergeTasks, fetchRange]);
+  }, [fetchRange]);
 
   const createTask = useCallback(
     async (task: Record<string, unknown>) => {

@@ -111,11 +111,7 @@ pub fn sanitize_chat_history(chat_history: &[Value]) -> Vec<Value> {
         let content: String = match obj.get("content") {
             Some(Value::String(text)) => text.chars().take(MAX_MESSAGE_LENGTH).collect(),
             Some(Value::Null) | None => String::new(),
-            Some(other) => other
-                .to_string()
-                .chars()
-                .take(MAX_MESSAGE_LENGTH)
-                .collect(),
+            Some(other) => other.to_string().chars().take(MAX_MESSAGE_LENGTH).collect(),
         };
         // Providers reject empty history messages with HTTP 400, which used to
         // poison every later turn after one failed or aborted reply.
@@ -334,7 +330,7 @@ async fn chat(
         .as_deref()
         .and_then(|s| Uuid::parse_str(s).ok())
         .unwrap_or_else(Uuid::new_v4);
-    let mut client = build_llm_client(&state, &provider, &api_key, chain.clone())?;
+    let client = build_llm_client(&state, &provider, &api_key, chain.clone())?;
 
     let sanitized = sanitize_chat_history(&req.chat_history);
     let (current_summary, memories) =
@@ -357,7 +353,7 @@ async fn chat(
             list
         })
         .unwrap_or_default();
-    let mut current_model_index = 0usize;
+    let model = chain_list.first().cloned();
     let mut content = String::new();
     let mut tool_calls: Option<Value> = None;
     let mut nudged = false;
@@ -366,7 +362,6 @@ async fn chat(
     let mut action_succeeded = false;
 
     for round in 0..ai_turn_runner::MAX_TOOL_ROUNDS {
-        let model = chain_list.get(current_model_index).cloned();
         let response = ai_turn_runner::chat_with_cache(
             &state,
             user.user_id,

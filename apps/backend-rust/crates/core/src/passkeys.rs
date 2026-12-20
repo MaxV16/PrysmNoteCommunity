@@ -354,11 +354,7 @@ async fn register_options(
         .map_err(db_error)?;
     let exclude: Vec<CredentialID> = existing
         .iter()
-        .filter_map(|pk| {
-            b64url_decode(&pk.credential_id)
-                .ok()
-                .map(CredentialID::from)
-        })
+        .filter_map(|pk| b64url_decode(&pk.credential_id).ok())
         .collect();
 
     let user = user::get_by_id(&state.pool, auth_user.user_id)

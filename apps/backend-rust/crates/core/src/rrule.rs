@@ -299,15 +299,11 @@ impl Rule {
                 return false;
             }
         }
-        if !self.by_day.is_empty()
-            && !self
+        self.by_day.is_empty()
+            || self
                 .by_day
                 .iter()
                 .any(|entry| entry.ordinal.is_none() && entry.weekday == date.weekday())
-        {
-            return false;
-        }
-        true
     }
 
     fn days_in_month(&self, month_start: Date) -> Vec<Date> {
