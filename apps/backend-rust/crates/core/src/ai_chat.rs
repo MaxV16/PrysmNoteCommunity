@@ -421,7 +421,13 @@ async fn chat(
         messages.push(json!({"role": "assistant", "content": content, "tool_calls": calls}));
         let call_list = calls.as_array().cloned().unwrap_or_default();
         let (tool_results, round_action_succeeded) =
-            ai_execute::execute_tool_calls_outcome(&state, user.user_id, &call_list).await;
+            ai_execute::execute_tool_calls_outcome_for_message(
+                &state,
+                user.user_id,
+                &call_list,
+                &req.message,
+            )
+            .await;
         if round_action_succeeded {
             action_succeeded = true;
         }

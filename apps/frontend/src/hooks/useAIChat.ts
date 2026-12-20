@@ -99,6 +99,7 @@ const TOOL_LABELS: Record<string, string> = {
   batch_create_tasks: "Creating tasks",
   update_task: "Updating task",
   reschedule_task: "Rescheduling task",
+  reschedule_matching_tasks: "Rescheduling matching tasks",
   move_task_to_quadrant: "Moving task",
   delete_task: "Removing task",
   batch_delete_tasks: "Removing tasks",

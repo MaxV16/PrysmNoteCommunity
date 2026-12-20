@@ -344,6 +344,22 @@ fn tool_name_of(tool: &Value) -> &str {
         .unwrap_or("")
 }
 
+/// True when a message asks to move a scoped set of tasks (all/not-done tasks
+/// in a list, a date range, a keyword sweep, "all of them") rather than one
+/// named task. Such turns must not offer the single-task `reschedule_task`:
+/// weaker models keep picking it and moving one task, then repeating it when
+/// the user says "all of them".
+pub fn wants_bulk_reschedule(message: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)(?:\b(?:all\s+(?:of\s+)?(?:them|everything)|everything|all\s+(?:tasks?|items?|todos?|entries|things?))\b|\b(?:all|every|each|both)\b.{0,30}\b(?:tasks?|items?|todos?|entries|things?|them)\b|\b(?:not\s+done|undone|unfinished|open|remaining|incomplete|pending)\s+(?:tasks?|items?|todos?)\b|\b(?:move|moved|moving|reschedule|rescheduling|shift|push|snooze|bump)\b.{0,100}\b(?:tasks|items|todos|entries)\b)",
+        )
+        .expect("valid bulk-reschedule regex")
+    });
+    re.is_match(message)
+}
+
 /// Tool definitions for one turn: the stock task tools plus the families the
 /// message points at, keeping every tool with no known family (EE modules, new
 /// tools) so nothing becomes unreachable.
@@ -354,12 +370,19 @@ fn tool_name_of(tool: &Value) -> &str {
 pub fn tools_for_message(premium: bool, message: &str) -> Vec<Value> {
     let all = tools_for_user(premium);
     let wanted = tool_families(message);
+    let bulk_reschedule = wants_bulk_reschedule(message);
     // No recognised family: send the stock set. It covers the plain task
     // reads/writes, and a miss is repaired by the nudge path, which resends the
     // full set.
     all.into_iter()
         .filter(|tool| {
             let name = tool_name_of(tool);
+            if bulk_reschedule && name == "reschedule_task" {
+                return false;
+            }
+            if bulk_reschedule && name == "reschedule_matching_tasks" {
+                return true;
+            }
             if STOCK_TOOLS.contains(&name) {
                 return true;
             }
@@ -702,6 +725,44 @@ mod tests {
         let note_tools = tools_for_message(true, "remember that the plumber comes Tuesday");
         let notes = names_of(&note_tools);
         assert!(notes.iter().any(|n| n.starts_with("vault_")));
+    }
+
+    #[test]
+    fn bulk_reschedule_hides_the_single_task_tool() {
+        for message in [
+            "in the wishlist list, move the not done tasks to the 10th of october 2027.",
+            "all of them",
+            "push all open tasks in Work to Friday",
+            "move the tasks due today to tomorrow",
+        ] {
+            assert!(wants_bulk_reschedule(message), "should be bulk: {message}");
+            let tools = tools_for_message(true, message);
+            let names = names_of(&tools);
+            assert!(
+                names.contains(&"reschedule_matching_tasks"),
+                "bulk tool missing for {message}"
+            );
+            assert!(
+                !names.contains(&"reschedule_task"),
+                "single-task tool leaked into bulk turn: {message}"
+            );
+        }
+        for message in [
+            "move the dentist to friday",
+            "push pay rent to the 5th",
+            "reschedule AliExpress cart to 2027-10-10",
+        ] {
+            assert!(
+                !wants_bulk_reschedule(message),
+                "should stay single: {message}"
+            );
+            let tools = tools_for_message(true, message);
+            let names = names_of(&tools);
+            assert!(
+                names.contains(&"reschedule_task"),
+                "single tool missing for {message}"
+            );
+        }
     }
 
     #[test]

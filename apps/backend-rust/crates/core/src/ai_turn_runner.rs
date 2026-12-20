@@ -552,7 +552,13 @@ async fn run_turn_inner(state: &AppState, job: &Arc<TurnJob>) -> Result<(), Runn
 
         let call_list = calls.as_array().cloned().unwrap_or_default();
         let (tool_results, round_action_succeeded) =
-            ai_execute::execute_tool_calls_outcome(state, user_id, &call_list).await;
+            ai_execute::execute_tool_calls_outcome_for_message(
+                state,
+                user_id,
+                &call_list,
+                &job.user_message,
+            )
+            .await;
         if round_action_succeeded {
             action_succeeded = true;
         }

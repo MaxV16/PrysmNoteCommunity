@@ -94,6 +94,34 @@ pub(crate) async fn execute_tool_calls_outcome(
     user_id: Uuid,
     tool_calls: &[Value],
 ) -> (Vec<Value>, bool) {
+    execute_tool_calls_outcome_guarded(state, user_id, tool_calls, false).await
+}
+
+/// Message-aware variant: when the user message is a scoped bulk reschedule,
+/// a hallucinated single-task `reschedule_task` call is refused with a pointer
+/// to `reschedule_matching_tasks` instead of moving one task and leaving the
+/// rest behind. The model then gets a chance to retry with the right tool.
+pub(crate) async fn execute_tool_calls_outcome_for_message(
+    state: &AppState,
+    user_id: Uuid,
+    tool_calls: &[Value],
+    user_message: &str,
+) -> (Vec<Value>, bool) {
+    execute_tool_calls_outcome_guarded(
+        state,
+        user_id,
+        tool_calls,
+        crate::ai_tools::wants_bulk_reschedule(user_message),
+    )
+    .await
+}
+
+async fn execute_tool_calls_outcome_guarded(
+    state: &AppState,
+    user_id: Uuid,
+    tool_calls: &[Value],
+    block_single_reschedule: bool,
+) -> (Vec<Value>, bool) {
     let truncated = tool_calls.len() > MAX_TOOL_CALLS_PER_ROUND;
     let calls = if truncated {
         &tool_calls[..MAX_TOOL_CALLS_PER_ROUND]
@@ -146,6 +174,17 @@ pub(crate) async fn execute_tool_calls_outcome(
             }
         };
 
+        if block_single_reschedule && name == "reschedule_task" {
+            results.push(tool_message(
+                call_id,
+                Value::String(obj_str(&json!({
+                    "error": "This is a scoped multi-task move, not a single task. Do not call reschedule_task. Call reschedule_matching_tasks ONCE with the scope filters (list_name, date_from/date_to, query, or undated=true) and new_start_date (plus new_due_date only if different). It moves only open tasks by default and returns rescheduled_count and titles.",
+                    "use_tool": "reschedule_matching_tasks",
+                    "retryable": true,
+                }))),
+            ));
+            continue;
+        }
         let resource = crate::ai_tools::mutation_resource(name);
         // Refuse a second change to the same title within one turn (see
         // `mutated_titles`). Applies only to single-task mutation tools; batch
@@ -4502,6 +4541,32 @@ mod tests {
             let payload: Value = serde_json::from_str(entry["content"].as_str().unwrap()).unwrap();
             assert_eq!(payload["error"], "Task not found");
         }
+    }
+
+    #[tokio::test]
+    async fn bulk_reschedule_message_blocks_single_task_tool() {
+        let state = AppState::lazy(crate::config::tests::sample("test"));
+        let calls = vec![json!({
+            "id": "c1",
+            "function": {
+                "name": "reschedule_task",
+                "arguments": "{\"task_id\":\"AliExpress cart\",\"new_start_date\":\"2027-10-10\"}"
+            },
+        })];
+        let (results, committed) = execute_tool_calls_outcome_for_message(
+            &state,
+            Uuid::new_v4(),
+            &calls,
+            "in the wishlist list, move the not done tasks to the 10th of october 2027.",
+        )
+        .await;
+        assert!(!committed, "blocked call must not count as a mutation");
+        let payload = first_content(&results);
+        assert_eq!(payload["use_tool"], "reschedule_matching_tasks");
+        assert!(payload["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("reschedule_matching_tasks"));
     }
 
     #[test]

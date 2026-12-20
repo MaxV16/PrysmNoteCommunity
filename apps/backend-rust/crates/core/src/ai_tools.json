@@ -354,7 +354,7 @@
     "type": "function",
     "function": {
       "name": "reschedule_task",
-      "description": "Reschedule ONE task to a new date/time with conflict checking. Dates must be YYYY-MM-DD; copy them from the calendar in the system prompt for relative days. task_id accepts the task id OR the exact title. If several tasks share the title, the most recent one is used: this changes exactly ONE task per call, so NEVER call it in a loop over many tasks. For a scope (a list, a date range, the Inbox, or a keyword sweep) that moves several tasks, use reschedule_matching_tasks ONCE instead.",
+      "description": "Reschedule ONE task to a new date/time with conflict checking. ONLY use this when the user names one specific task. NEVER use it for a list, a date range, \"not done\"/open tasks, or words like all/every/each/them/everything: for any of those call reschedule_matching_tasks ONCE. Dates must be YYYY-MM-DD; copy them from the calendar in the system prompt for relative days. task_id accepts the task id OR the exact title. If several tasks share the title, the most recent one is used: this changes exactly ONE task per call, so NEVER call it in a loop over many tasks.",
       "parameters": {
         "type": "object",
         "properties": {
