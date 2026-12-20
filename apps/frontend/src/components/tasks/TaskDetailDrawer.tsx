@@ -19,8 +19,10 @@ import {
 } from "./TaskReminderFields";
 import {
   requestNotificationPermission,
+  subscribeToPush,
   useNotificationPrefs,
 } from "@/lib/notifications";
+import { getDesktopBridge } from "@/lib/desktop-bridge";
 import {
   nativeNotificationsSupported,
   requestNativeNotificationPermission,
@@ -578,6 +580,12 @@ const handleUpdate = async (data: {
   const handleChannelChange = (channel: ReminderChannel, enabled: boolean) => {
     if (!enabled) return;
     if (channel === "push") {
+      if (getDesktopBridge()) {
+        if (!notifPrefs.push_enabled) {
+          void updateNotifPrefs({ push_enabled: true });
+        }
+        return;
+      }
       // The native shell asks the OS directly: Web Notification permission is
       // unavailable inside WKWebView and the reminder is scheduled natively.
       const native = nativeNotificationsSupported();
@@ -589,11 +597,12 @@ const handleUpdate = async (data: {
           if (!notifPrefs.push_enabled) {
             void updateNotifPrefs({ push_enabled: true });
           }
+          if (!native) void subscribeToPush();
         } else {
           showToast(
             native
-              ? "Notifications are blocked for this device"
-              : "Notifications are blocked for this browser",
+              ? "Notifications are blocked for this device. Allow them in your phone settings."
+              : "Notifications are blocked for this browser. Allow them in your browser settings.",
             "error"
           );
         }

@@ -20,8 +20,11 @@ import {
 import { PriorityPicker } from "./PriorityPicker";
 import {
   requestNotificationPermission,
+  subscribeToPush,
   useNotificationPrefs,
 } from "@/lib/notifications";
+import { getDesktopBridge } from "@/lib/desktop-bridge";
+import { useToast } from "@/lib/toast-context";
 import {
   nativeNotificationsSupported,
   requestNativeNotificationPermission,
@@ -227,17 +230,35 @@ export function TaskForm({ onSubmit, onCancel, initial, defaultDate, defaultStat
     taskReminderDraft(initial)
   );
   const { prefs: notifPrefs, update: updateNotifPrefs } = useNotificationPrefs();
+  const { showToast } = useToast();
   const [showAdvanced, setShowAdvanced] = useState(() => !!initial);
 
   const handleChannelChange = (channel: ReminderChannel, enabled: boolean) => {
     if (!enabled) return;
     if (channel === "push") {
-      const request = nativeNotificationsSupported()
+      if (getDesktopBridge()) {
+        if (!notifPrefs.push_enabled) {
+          void updateNotifPrefs({ push_enabled: true });
+        }
+        return;
+      }
+      const native = nativeNotificationsSupported();
+      const request = native
         ? requestNativeNotificationPermission()
         : requestNotificationPermission();
       void request.then((granted) => {
-        if (granted && !notifPrefs.push_enabled) {
-          void updateNotifPrefs({ push_enabled: true });
+        if (granted) {
+          if (!notifPrefs.push_enabled) {
+            void updateNotifPrefs({ push_enabled: true });
+          }
+          if (!native) void subscribeToPush();
+        } else {
+          showToast(
+            native
+              ? "Notifications are blocked for this device. Allow them in your phone settings."
+              : "Notifications are blocked for this browser. Allow them in your browser settings.",
+            "error"
+          );
         }
       });
     }

@@ -27,8 +27,11 @@ vi.mock("@/lib/notifications", () => ({
     loaded: true,
   }),
   requestNotificationPermission: vi.fn().mockResolvedValue(true),
+  subscribeToPush: vi.fn().mockResolvedValue(true),
   getDefaultReminderTime: () => "20:00",
 }));
+
+vi.mock("@/lib/toast-context", () => ({ useToast: () => ({ showToast: vi.fn() }) }));
 
 beforeEach(() => {
   useAppStore.mockReturnValue({ tags: [], lists: [], activeListId: null });

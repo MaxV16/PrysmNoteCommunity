@@ -216,15 +216,15 @@ export function useInAppReminders() {
       for (const candidate of fresh) {
         safeSet(`${REMINDED_PREFIX}${candidate.id}_${today}`, "1");
       }
-      // The Electron desktop app surfaces reminders as real OS notifications.
-      // Keep the in-app cards as well: they are the fallback when the OS does
-      // not show the notification (unsigned macOS builds, notifications
-      // disabled in the OS, or a dropped reference in the main process).
+      const title =
+        fresh.length === 1 ? "Task reminder" : `${fresh.length} task reminders`;
+      const body = fresh.slice(0, 5).map((c) => c.title).join("\n");
+      // System notifications follow the same switch on every platform.
+      // Keep the in-app cards as well: they are the always-on fallback.
       if (getDesktopBridge()) {
-        const title =
-          fresh.length === 1 ? fresh[0].title : `${fresh.length} tasks due soon`;
-        const body = fresh.slice(0, 5).map((c) => c.title).join("\n");
-        openDesktopNotification({ title, body });
+        if (prefs.push_enabled) {
+          openDesktopNotification({ title, body, sound: prefs.sound });
+        }
       }
       setReminders((prev) => {
         const existing = new Set(prev.map((r) => r.taskId));
@@ -238,11 +238,8 @@ export function useInAppReminders() {
         if (next.length === 0) return prev;
         return [...prev, ...next].sort(byDateThenTitle);
       });
-      if (prefs.push_enabled && !getDesktopBridge()) {
-        const title =
-          fresh.length === 1 ? fresh[0].title : `${fresh.length} tasks due soon`;
-        const body = fresh.slice(0, 5).map((c) => c.title).join("\n");
-        showSystemNotification(title, body);
+      if (prefs.push_enabled && !getDesktopBridge() && !nativeNotificationsSupported()) {
+        void showSystemNotification(title, body);
       }
       if (prefs.sound) playReminderPing();
     } finally {
@@ -310,10 +307,14 @@ export function useInAppReminders() {
         (row) => row.reminder_inapp && prefs.inapp_reminders
       );
       // On Android/iOS the OS already holds the scheduled local notification,
-      // so delivering through the WebView Notification API would duplicate it.
+      // and the Electron main process owns desktop timers. Delivering these
+      // again through the renderer would show a duplicate notification.
       const push = fresh.filter(
         (row) =>
-          row.reminder_push && prefs.push_enabled && !nativeNotificationsSupported()
+          row.reminder_push &&
+          prefs.push_enabled &&
+          !nativeNotificationsSupported() &&
+          !getDesktopBridge()
       );
       // Mark only the reminders that had a client-side channel enabled; an
       // email-only reminder stays eligible if the user later adds one.
@@ -340,14 +341,8 @@ export function useInAppReminders() {
       }
 
       if (push.length > 0) {
-        if (getDesktopBridge()) {
-          for (const row of push) {
-            openDesktopNotification({ title: row.title, body: row.title });
-          }
-        } else {
-          for (const row of push) {
-            void showSystemNotification(row.title, row.title);
-          }
+        for (const row of push) {
+          void showSystemNotification("Reminder", row.title);
         }
       }
 
@@ -390,34 +385,57 @@ export function useInAppReminders() {
    */
   const reconcileNative = useCallback(async () => {
     if (!nativeNotificationsSupported()) return;
-    // The first signed-in launch asks once for the OS permission; without it
-    // every schedule call is a silent no-op on Android 13+.
-    await ensureNativeNotificationPermission();
+    if (!prefs.push_enabled) {
+      await reconcileNativeReminders([]);
+      return;
+    }
     try {
       const rows = await api.get<NativeReminderRow[]>(
         "/notifications/upcoming-reminders?limit=200"
       );
-      if (Array.isArray(rows)) await reconcileNativeReminders(rows);
+      if (!Array.isArray(rows)) return;
+      const deviceRows = rows.filter((row) => row && row.reminder_push !== false);
+      if (deviceRows.length === 0) {
+        await reconcileNativeReminders([]);
+        return;
+      }
+      // Ask only once there is something to schedule, so a user who never
+      // picks the Device channel is not prompted out of nowhere.
+      if (!(await ensureNativeNotificationPermission())) return;
+      await reconcileNativeReminders(deviceRows);
     } catch {
       // Offline or a transient failure: keep the existing OS schedule.
     }
-  }, []);
+  }, [prefs.push_enabled]);
 
   useEffect(() => {
     if (!loaded) return;
     void reconcileNative();
+    const onFocus = () => void reconcileNative();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void reconcileNative();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [loaded, reconcileNative]);
 
   /**
-   * Desktop only: hand the upcoming reminder times to the main process, which
+   * Desktop only: hand the chosen device reminders to the main process, which
    * schedules them with `setTimeout`. The renderer cannot be trusted for this:
    * Electron throttles (or suspends) a hidden window, so a reminder set while
-   * the app sat in the background never fired. This runs regardless of the
-   * web-push preference, because an OS notification is the desktop app's own
-   * reminder channel, not a browser push subscription.
+   * the app sat in the background never fired. It follows the same Device
+   * channel and notification switch as mobile and browser.
    */
   const reconcileDesktop = useCallback(async () => {
     if (!getDesktopBridge()) return;
+    if (!prefs.push_enabled) {
+      await syncDesktopReminders([]);
+      return;
+    }
     try {
       const rows = await api.get<NativeReminderRow[]>(
         "/notifications/upcoming-reminders?limit=200"
@@ -425,13 +443,19 @@ export function useInAppReminders() {
       if (!Array.isArray(rows)) return;
       await syncDesktopReminders(
         rows
-          .filter((row) => row && typeof row.id === "string" && row.reminder_at)
+          .filter(
+            (row) =>
+              row &&
+              typeof row.id === "string" &&
+              row.reminder_at &&
+              row.reminder_push !== false
+          )
           .map((row) => ({ taskId: row.id, title: row.title, at: row.reminder_at }))
       );
     } catch {
       // Offline or transient: the main process keeps the schedule it has.
     }
-  }, []);
+  }, [prefs.push_enabled]);
 
   useEffect(() => {
     if (!loaded) return;

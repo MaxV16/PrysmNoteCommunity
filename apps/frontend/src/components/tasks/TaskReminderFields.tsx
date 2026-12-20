@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { nativeNotificationsSupported } from "@/lib/capbridge";
+import { getDesktopBridge } from "@/lib/desktop-bridge";
 import { getDefaultReminderTime } from "@/lib/notifications";
 import { toLocalDateString } from "@/lib/utils";
 
@@ -89,17 +90,22 @@ const CHANNELS: { key: ReminderChannel; label: string }[] = [
   { key: "email", label: "Email" },
 ];
 
+type NotificationTarget = "native" | "desktop" | "browser";
+
 /**
- * "Browser" becomes "Device" inside the Android/iOS shell, where the push
- * channel schedules an OS-local notification instead of a Web Notification.
- * Resolved after mount so server-rendered markup and the native WebView agree.
+ * The push pill is named for the channel the user actually gets: "Device"
+ * inside the Android/iOS shell (OS-local notification), "Desktop" in the
+ * Electron app, and "Browser" on the web. Resolved after mount so server-
+ * rendered markup and the native shell agree.
  */
-function useNativeNotifications(): boolean {
-  const [native, setNative] = useState(false);
+function useNotificationTarget(): NotificationTarget {
+  const [target, setTarget] = useState<NotificationTarget>("browser");
   useEffect(() => {
-    setNative(nativeNotificationsSupported());
+    if (nativeNotificationsSupported()) setTarget("native");
+    else if (getDesktopBridge()) setTarget("desktop");
+    else setTarget("browser");
   }, []);
-  return native;
+  return target;
 }
 
 interface TaskReminderFieldsProps {
@@ -125,9 +131,11 @@ export function TaskReminderFields({
   idPrefix = "task",
 }: TaskReminderFieldsProps) {
   const parts = localParts(value.at, suggestedDate);
-  const native = useNativeNotifications();
+  const target = useNotificationTarget();
+  const pushLabel =
+    target === "native" ? "Device" : target === "desktop" ? "Desktop" : "Browser";
   const channels = CHANNELS.map((channel) =>
-    channel.key === "push" && native ? { ...channel, label: "Device" } : channel
+    channel.key === "push" ? { ...channel, label: pushLabel } : channel
   );
   const dateId = `${idPrefix}-reminder-date`;
   const timeId = `${idPrefix}-reminder-time`;
@@ -241,9 +249,11 @@ export function TaskReminderFields({
             )}
             {value.push && (
               <p className="mt-1.5 text-[11px] text-muted">
-                {native
-                  ? "Device reminders ask for system permission once and still fire when the app is closed."
-                  : "Browser notifications need permission from this device."}
+                {target === "native"
+                  ? "Device reminders appear in your phone's notifications, even when Prysm Note is closed."
+                  : target === "desktop"
+                    ? "Desktop reminders appear as system notifications while Prysm Note is running."
+                    : "Browser reminders appear on this device after you allow notifications."}
               </p>
             )}
           </div>

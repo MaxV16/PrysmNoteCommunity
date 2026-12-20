@@ -338,7 +338,7 @@ async fn reminder_tasks(
 
 /// `GET /api/notifications/due-reminders` - tasks whose scheduled per-task
 /// reminder time has arrived. The client polls this while the app is open so a
-/// reminder still fires when its task is outside the loaded timeline window.
+/// reminder surfaces even when its task is outside the loaded timeline window.
 async fn due_reminders(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -399,8 +399,8 @@ const UPCOMING_REMINDER_DAYS: i64 = 60;
 
 /// `GET /api/notifications/upcoming-reminders` - future per-task reminders for
 /// the current user. Android/iOS fetch this on startup and foreground refresh to
-/// reconcile their OS-local notification schedule, so reminders still fire when
-/// the app is closed.
+/// reconcile their OS-local notification schedule, so reminders appear even
+/// when the app is closed.
 async fn upcoming_reminders(
     State(state): State<AppState>,
     headers: HeaderMap,

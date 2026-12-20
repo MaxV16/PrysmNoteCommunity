@@ -21,6 +21,7 @@ import { Modal } from "@/components/ui/Modal";
 import { WidgetDashboard } from "@/components/widgets/WidgetDashboard";
 import { getDesktopBridge, openDesktopWidgets } from "@/lib/desktop-bridge";
 import { useNotificationPrefs, subscribeToPush, unsubscribeFromPush, notificationPermission, requestNotificationPermission, notificationsSupported } from "@/lib/notifications";
+import { nativeNotificationPermission, nativeNotificationsSupported, requestNativeNotificationPermission } from "@/lib/capbridge";
 import { useLocalBool } from "@/lib/use-local-bool";
 import { api } from "@/lib/api";
 import { savePreference } from "@/lib/preferences";
@@ -484,9 +485,22 @@ export default function SettingsPage() {
     "idle" | "granted" | "denied" | "unsupported"
   >("idle");
   const [isDesktopApp, setIsDesktopApp] = useState(false);
+  const [isNativeApp, setIsNativeApp] = useState(false);
 
   useEffect(() => {
-    setIsDesktopApp(typeof window !== "undefined" && Boolean(window.prysmDesktop?.isDesktop));
+    const desktop = typeof window !== "undefined" && Boolean(window.prysmDesktop?.isDesktop);
+    const native = nativeNotificationsSupported();
+    setIsDesktopApp(desktop);
+    setIsNativeApp(native);
+    if (native) {
+      let cancelled = false;
+      void nativeNotificationPermission().then((status) => {
+        if (!cancelled) setNotificationStatus(status === "prompt" ? "idle" : status);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     const perm = notificationPermission();
     if (perm === "granted" || perm === "denied") setNotificationStatus(perm);
     else if (perm === "unsupported") setNotificationStatus("unsupported");
@@ -560,11 +574,7 @@ export default function SettingsPage() {
     }
   }, [user]);
 
-  useEffect(() => {
-    if (typeof window !== "undefined" && "Notification" in window) {
-      setNotificationStatus(Notification.permission as "granted" | "denied" | "idle");
-    }
-  }, []);
+
 
   // Deep-link from a team invite email: /settings?tab=collaborate&invite=<token>
   const [inviteMsg, setInviteMsg] = useState<string | null>(null);
@@ -769,10 +779,17 @@ export default function SettingsPage() {
   const handleSystemNotifToggle = async (on: boolean) => {
     if (!on) {
       await updateNotifPref({ push_enabled: false });
-      if (!isDesktopApp) void unsubscribeFromPush();
+      if (!isDesktopApp && !isNativeApp) void unsubscribeFromPush();
       return;
     }
     if (isDesktopApp) {
+      await updateNotifPref({ push_enabled: true });
+      return;
+    }
+    if (isNativeApp) {
+      const ok = await requestNativeNotificationPermission();
+      setNotificationStatus(ok ? "granted" : "denied");
+      if (!ok) return;
       await updateNotifPref({ push_enabled: true });
       return;
     }
@@ -1090,76 +1107,64 @@ export default function SettingsPage() {
                 </div>
               </div>
               <div className="space-y-3">
-                {isDesktopApp ? (
-                  <>
-                    <div className="flex items-center justify-between rounded-xl bg-elevated px-4 py-3 border border-border">
-                      <div>
-                        <p className="text-sm text-secondary">Desktop notifications</p>
-                        <p className="text-[11px] text-muted">
-                          Reminders appear as real notifications from Prysm Note
-                        </p>
-                      </div>
-                      <Toggle
-                        value={notifPrefs.inapp_reminders}
-                        onChange={(v) => void updateNotifPref({ inapp_reminders: v })}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between rounded-xl bg-elevated px-4 py-3 border border-border opacity-60">
-                      <div>
-                        <p className="text-sm text-secondary">Browser push notifications</p>
-                        <p className="text-[11px] text-muted">Not used in the desktop app</p>
-                      </div>
-                      <Toggle value={false} onChange={() => {}} disabled />
-                    </div>
-                  </>
-                ) : (
-                  <div className="flex items-center justify-between rounded-xl bg-elevated px-4 py-3 border border-border">
-                    <div>
-                      <p className="text-sm text-secondary">System notifications</p>
-                      <p className="text-[11px] text-muted">
-                        {notificationStatus === "granted"
-                          ? "Reminders appear as real desktop notifications"
+                <div className="flex items-center justify-between rounded-xl bg-elevated px-4 py-3 border border-border">
+                  <div>
+                    <p className="text-sm text-secondary">
+                      {isDesktopApp
+                        ? "Desktop notifications"
+                        : isNativeApp
+                          ? "Device notifications"
+                          : "Browser notifications"}
+                    </p>
+                    <p className="text-[11px] text-muted">
+                      {isDesktopApp
+                        ? "Show task reminders as desktop notifications while Prysm Note is running"
+                        : notificationStatus === "granted"
+                          ? isNativeApp
+                            ? "Task reminders appear in your phone's notifications, even when Prysm Note is closed"
+                            : "Task reminders appear as system notifications while this browser is open"
                           : notificationStatus === "denied"
-                            ? "Blocked by your browser settings"
+                            ? isNativeApp
+                              ? "Blocked in your device settings. Allow notifications for Prysm Note to turn these on"
+                              : "Blocked in your browser settings. Allow notifications for Prysm Note to turn these on"
                             : notificationStatus === "unsupported"
-                              ? "This browser can't show desktop notifications. On iPhone or iPad, add Prysm Note to your Home Screen first."
-                              : "Get reminders as real desktop notifications"}
-                      </p>
-                    </div>
-                    {notificationStatus === "granted" ? (
-                      <Toggle
-                        value={notifPrefs.push_enabled}
-                        onChange={(v) => void handleSystemNotifToggle(v)}
-                      />
-                    ) : notificationStatus === "idle" ? (
-                      <button
-                        onClick={() => void handleSystemNotifToggle(true)}
-                        className="btn btn-gradient px-4 py-1.5 text-xs rounded-xl"
-                      >
-                        Enable
-                      </button>
-                    ) : null}
+                              ? "This browser can't show system notifications. On iPhone or iPad, add Prysm Note to your Home Screen first."
+                              : isNativeApp
+                                ? "Allow notifications to get task reminders on this device"
+                                : "Allow notifications to show task reminders on this device"}
+                    </p>
                   </div>
-                )}
-                {!isDesktopApp && (
-                  <div className="flex items-center justify-between rounded-xl bg-elevated px-4 py-3 border border-border">
-                    <div>
-                      <p className="text-sm text-secondary">In-app Reminders</p>
-                      <p className="text-[11px] text-muted">
-                        Show tomorrow&apos;s tasks in a bottom-right card each day
-                      </p>
-                    </div>
+                  {isDesktopApp || notificationStatus === "granted" ? (
                     <Toggle
-                      value={notifPrefs.inapp_reminders}
-                      onChange={(v) => void updateNotifPref({ inapp_reminders: v })}
+                      value={notifPrefs.push_enabled}
+                      onChange={(v) => void handleSystemNotifToggle(v)}
                     />
+                  ) : notificationStatus === "idle" ? (
+                    <button
+                      onClick={() => void handleSystemNotifToggle(true)}
+                      className="btn btn-gradient px-4 py-1.5 text-xs rounded-xl"
+                    >
+                      Enable
+                    </button>
+                  ) : null}
+                </div>
+                <div className="flex items-center justify-between rounded-xl bg-elevated px-4 py-3 border border-border">
+                  <div>
+                    <p className="text-sm text-secondary">In-app Reminders</p>
+                    <p className="text-[11px] text-muted">
+                      Show reminder cards inside Prysm Note
+                    </p>
                   </div>
-                )}
+                  <Toggle
+                    value={notifPrefs.inapp_reminders}
+                    onChange={(v) => void updateNotifPref({ inapp_reminders: v })}
+                  />
+                </div>
                 {notifPrefs.inapp_reminders && (
                   <div className="flex items-center justify-between rounded-xl bg-elevated px-4 py-3 border border-border">
                     <div>
                       <p className="text-sm text-secondary">Reminder Time</p>
-                      <p className="text-[11px] text-muted">When in-app reminders appear, in your local time</p>
+                      <p className="text-[11px] text-muted">Default time for new reminders and the daily card, in your local time</p>
                     </div>
                     <input
                       type="time"

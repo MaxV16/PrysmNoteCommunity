@@ -243,6 +243,25 @@ async function ensureReminderChannel(plugin: LocalNotificationsPlugin): Promise<
 }
 
 /**
+ * Current OS notification permission for Settings. Returns "unsupported"
+ * outside the native shell and "prompt" when the OS has not asked yet.
+ */
+export async function nativeNotificationPermission(): Promise<
+  "granted" | "denied" | "prompt" | "unsupported"
+> {
+  const plugin = getLocalNotifications();
+  if (!plugin) return "unsupported";
+  try {
+    const display = (await plugin.checkPermissions?.())?.display;
+    if (display === "granted") return "granted";
+    if (display === "denied") return "denied";
+    return "prompt";
+  } catch {
+    return "prompt";
+  }
+}
+
+/**
  * Ask the OS for notification permission (call from a user gesture, e.g. when
  * the "Device" channel is selected). Returns true when allowed. Never throws.
  */

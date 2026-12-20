@@ -26,6 +26,19 @@ export const DEFAULT_PREFS: NotificationPrefs = {
 
 const SOUND_KEY = "prysm_notif_sound";
 const REMINDER_TIME_KEY = "prysm_notif_reminder_time";
+// Settings, the task drawer and the reminder engine each call
+// useNotificationPrefs(). Broadcast optimistic patches so every mounted copy
+// reacts immediately instead of waiting for a reload.
+const PREFS_EVENT = "prysm:notification-prefs-updated";
+
+function broadcastPrefs(patch: Partial<NotificationPrefs>) {
+  if (typeof window === "undefined") return;
+  try {
+    window.dispatchEvent(new CustomEvent(PREFS_EVENT, { detail: patch }));
+  } catch {
+    /* older WebView: the next mount still loads the saved prefs */
+  }
+}
 
 export function setSoundLocal(value: boolean) {
   try {
@@ -215,6 +228,21 @@ export function useNotificationPrefs() {
     };
   }, []);
 
+  useEffect(() => {
+    const onPrefs = (event: Event) => {
+      const patch = (event as CustomEvent<Partial<NotificationPrefs>>).detail;
+      if (!patch || typeof patch !== "object") return;
+      setPrefs((prev) => {
+        const next = { ...prev, ...patch };
+        if (patch.sound !== undefined) setSoundLocal(next.sound);
+        if (patch.reminder_time !== undefined) setReminderTimeLocal(next.reminder_time);
+        return next;
+      });
+    };
+    window.addEventListener(PREFS_EVENT, onPrefs);
+    return () => window.removeEventListener(PREFS_EVENT, onPrefs);
+  }, []);
+
   const update = useCallback(async (patch: Partial<NotificationPrefs>) => {
     setPrefs((prev) => {
       const next = { ...prev, ...patch };
@@ -222,12 +250,14 @@ export function useNotificationPrefs() {
       if (patch.reminder_time !== undefined) setReminderTimeLocal(next.reminder_time);
       return next;
     });
+    broadcastPrefs(patch);
     try {
       const saved = await api.patch<NotificationPrefs>("/notifications/prefs", patch);
       if (!saved) return false;
       setPrefs((prev) => ({ ...prev, ...saved }));
       setSoundLocal(saved.sound);
       setReminderTimeLocal(saved.reminder_time);
+      broadcastPrefs(saved);
       return true;
     } catch {
       return false;

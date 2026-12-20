@@ -84,6 +84,10 @@ vi.mock("@/lib/sounds", () => ({
   playCompletionSound: vi.fn(),
 }));
 
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({ showToast: vi.fn() }),
+}));
+
 function makeTask(id: string, overrides: Partial<Task> = {}): Task {
   return {
     id,

@@ -48,6 +48,7 @@ export interface DesktopBridge {
     title: string;
     body?: string;
     silent?: boolean;
+    sound?: boolean;
   }) => Promise<boolean> | void;
   /**
    * Desktop only: hand the upcoming reminder times to the main process. The
@@ -259,6 +260,7 @@ export function openDesktopNotification(payload: {
   title: string;
   body?: string;
   silent?: boolean;
+  sound?: boolean;
 }): boolean {
   const bridge = getDesktopBridge();
   if (!bridge?.showNotification) return false;

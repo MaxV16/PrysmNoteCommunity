@@ -42,6 +42,7 @@ vi.mock("@/lib/notifications", () => ({
     loaded: true,
   }),
   requestNotificationPermission: vi.fn().mockResolvedValue(true),
+  subscribeToPush: vi.fn().mockResolvedValue(true),
   getDefaultReminderTime: () => "20:00",
 }));
 

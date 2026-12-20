@@ -278,7 +278,8 @@ describe("useInAppReminders system notifications", () => {
     vi.unstubAllGlobals();
   });
 
-  it("delivers a native desktop notification and keeps the in-app card as a fallback", async () => {
+  it("delivers a native desktop notification when enabled and keeps the in-app card as a fallback", async () => {
+    h.prefs.push_enabled = true;
     const showNotification = vi.fn();
     vi.stubGlobal("prysmDesktop", { isDesktop: true, showNotification });
     useAppStore.setState({
@@ -289,13 +290,26 @@ describe("useInAppReminders system notifications", () => {
     await waitFor(() => expect(showNotification).toHaveBeenCalled());
 
     expect(showNotification).toHaveBeenCalledWith({
-      title: "Tomorrow task",
+      title: "Task reminder",
       body: "Tomorrow task",
+      sound: false,
     });
     // The OS notification is primary, but the in-app card stays as a fallback
     // so a reminder is never lost when the OS does not surface it.
     expect(result.current.reminders).toHaveLength(1);
     expect(result.current.reminders[0].taskId).toBe("tomorrow");
+  });
+
+  it("keeps the in-app card but skips the desktop notification when the switch is off", async () => {
+    const showNotification = vi.fn();
+    vi.stubGlobal("prysmDesktop", { isDesktop: true, showNotification });
+    useAppStore.setState({
+      tasks: [makeTask({ id: "tomorrow", title: "Tomorrow task", due_date: tomorrowISO() })],
+    });
+
+    const { result } = renderHook(() => useInAppReminders());
+    await waitFor(() => expect(result.current.reminders).toHaveLength(1));
+    expect(showNotification).not.toHaveBeenCalled();
   });
 
   it("shows a browser notification when system notifications are enabled", async () => {
@@ -307,7 +321,7 @@ describe("useInAppReminders system notifications", () => {
     const { result } = renderHook(() => useInAppReminders());
     await waitFor(() => expect(result.current.reminders).toHaveLength(1));
 
-    expect(h.showSystemNotification).toHaveBeenCalledWith("Tomorrow task", "Tomorrow task");
+    expect(h.showSystemNotification).toHaveBeenCalledWith("Task reminder", "Tomorrow task");
   });
 
   it("delivers a scheduled reminder through browser notifications when push is picked", async () => {
@@ -326,7 +340,33 @@ describe("useInAppReminders system notifications", () => {
 
     renderHook(() => useInAppReminders());
     await waitFor(() =>
-      expect(h.showSystemNotification).toHaveBeenCalledWith("Push reminder", "Push reminder")
+      expect(h.showSystemNotification).toHaveBeenCalledWith("Reminder", "Push reminder")
     );
+  });
+
+  it("leaves scheduled desktop reminders to the main process", async () => {
+    h.prefs.push_enabled = true;
+    const showNotification = vi.fn();
+    vi.stubGlobal("prysmDesktop", {
+      isDesktop: true,
+      showNotification,
+      syncReminders: vi.fn().mockResolvedValue(0),
+    });
+    useAppStore.setState({
+      tasks: [
+        makeTask({
+          id: "desktop-scheduled",
+          title: "Desktop reminder",
+          reminder_at: new Date(Date.now() - 60_000).toISOString(),
+          reminder_inapp: false,
+          reminder_push: true,
+        }),
+      ],
+    });
+
+    renderHook(() => useInAppReminders());
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(showNotification).not.toHaveBeenCalled();
+    expect(h.showSystemNotification).not.toHaveBeenCalled();
   });
 });

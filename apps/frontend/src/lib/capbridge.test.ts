@@ -3,6 +3,7 @@ import {
   cancelNativeReminder,
   handleMobileUrl,
   initCapbridge,
+  nativeNotificationPermission,
   nativeNotificationsSupported,
   openMobileIntegrationConnect,
   openMobileSso,
@@ -239,6 +240,41 @@ describe("native reminder notifications", () => {
     await expect(
       reconcileNativeReminders([{ id: "task-1", title: "Write", reminder_at: "2030-01-01T09:00:00Z" }])
     ).resolves.toBeUndefined();
+  });
+
+  it("reports the native notification permission status for Settings", async () => {
+    expect(await nativeNotificationPermission()).toBe("unsupported");
+    vi.stubGlobal(
+      "Capacitor",
+      nativeCapacitorWithNotifications({
+        checkPermissions: vi.fn().mockResolvedValue({ display: "granted" }),
+      })
+    );
+    expect(await nativeNotificationPermission()).toBe("granted");
+  });
+
+  it("maps denied, prompt and errors to Settings statuses", async () => {
+    vi.stubGlobal(
+      "Capacitor",
+      nativeCapacitorWithNotifications({
+        checkPermissions: vi.fn().mockResolvedValue({ display: "denied" }),
+      })
+    );
+    expect(await nativeNotificationPermission()).toBe("denied");
+    vi.stubGlobal(
+      "Capacitor",
+      nativeCapacitorWithNotifications({
+        checkPermissions: vi.fn().mockResolvedValue({ display: "prompt-with-rationale" }),
+      })
+    );
+    expect(await nativeNotificationPermission()).toBe("prompt");
+    vi.stubGlobal(
+      "Capacitor",
+      nativeCapacitorWithNotifications({
+        checkPermissions: vi.fn().mockRejectedValue(new Error("bridge down")),
+      })
+    );
+    expect(await nativeNotificationPermission()).toBe("prompt");
   });
 
   it("derives a stable positive notification id from the task id", () => {

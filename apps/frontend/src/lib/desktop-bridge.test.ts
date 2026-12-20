@@ -112,6 +112,19 @@ describe("desktop notification hand-off", () => {
     expect(showNotification).toHaveBeenCalledWith({ title: "Prysm Note", body: "2 tasks due soon" });
   });
 
+  it("forwards the sound preference to the desktop shell", () => {
+    const showNotification = vi.fn();
+    vi.stubGlobal("prysmDesktop", { isDesktop: true, showNotification });
+    expect(
+      openDesktopNotification({ title: "Task reminder", body: "Tomorrow task", sound: true })
+    ).toBe(true);
+    expect(showNotification).toHaveBeenCalledWith({
+      title: "Task reminder",
+      body: "Tomorrow task",
+      sound: true,
+    });
+  });
+
   it("returns false when the shell has no notification support", () => {
     vi.stubGlobal("prysmDesktop", { isDesktop: true });
     expect(openDesktopNotification({ title: "Prysm Note" })).toBe(false);

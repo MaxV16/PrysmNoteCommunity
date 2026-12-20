@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import {
   TaskReminderFields,
@@ -13,6 +13,10 @@ function draft(over: Partial<TaskReminderDraft> = {}): TaskReminderDraft {
 
 beforeEach(() => {
   localStorage.clear();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("TaskReminderFields", () => {
@@ -92,5 +96,43 @@ describe("TaskReminderFields", () => {
   it("describes a missing and a concrete reminder", () => {
     expect(describeReminder(null)).toBe("No time set");
     expect(describeReminder("2026-10-18T09:00:00Z")).not.toBe("No time set");
+  });
+
+  it("labels the push pill and explains reminders by platform", () => {
+    const value = draft({ enabled: true, at: "2026-10-20T09:00:00Z", push: true });
+    const first = render(<TaskReminderFields value={value} onChange={vi.fn()} />);
+    expect(screen.getByTestId("task-reminder-channel-push").textContent).toBe("Browser");
+    expect(
+      screen.getByText("Browser reminders appear on this device after you allow notifications.")
+    ).toBeTruthy();
+    first.unmount();
+
+    vi.stubGlobal("prysmDesktop", { isDesktop: true });
+    render(<TaskReminderFields value={value} onChange={vi.fn()} />);
+    expect(screen.getByTestId("task-reminder-channel-push").textContent).toBe("Desktop");
+    expect(
+      screen.getByText(
+        "Desktop reminders appear as system notifications while Prysm Note is running."
+      )
+    ).toBeTruthy();
+  });
+
+  it("uses Device wording inside the native shell", () => {
+    vi.stubGlobal("Capacitor", {
+      isNativePlatform: () => true,
+      Plugins: { LocalNotifications: { schedule: vi.fn() } },
+    });
+    render(
+      <TaskReminderFields
+        value={draft({ enabled: true, at: "2026-10-20T09:00:00Z", push: true })}
+        onChange={vi.fn()}
+      />
+    );
+    expect(screen.getByTestId("task-reminder-channel-push").textContent).toBe("Device");
+    expect(
+      screen.getByText(
+        "Device reminders appear in your phone's notifications, even when Prysm Note is closed."
+      )
+    ).toBeTruthy();
   });
 });
