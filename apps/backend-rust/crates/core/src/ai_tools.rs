@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::ai_execute::ToolResult;
 use crate::AppState;
 
-/// The tool definitions shipped by the open core (48 tools).
+/// The tool definitions shipped by the open core (49 tools).
 pub const TOOL_DEFINITIONS_JSON: &str = include_str!("ai_tools.json");
 
 static TOOL_DEFINITIONS: OnceLock<Vec<Value>> = OnceLock::new();
@@ -92,6 +92,7 @@ pub fn mutation_resource(tool_name: &str) -> Option<&'static str> {
         | "batch_delete_tasks"
         | "delete_matching_tasks"
         | "reschedule_task"
+        | "reschedule_matching_tasks"
         | "batch_create_tasks"
         | "add_event"
         | "cancel_task_by_keywords"
@@ -192,7 +193,7 @@ pub fn tools_for_user(premium: bool) -> Vec<Value> {
 
 /// Coarse tool families used to trim the per-turn tool payload.
 ///
-/// Sending all 48 core definitions costs about 30 KB of JSON (plus the EE
+/// Sending all 49 core definitions costs about 30 KB of JSON (plus the EE
 /// modules), and that prefill is the dominant time-to-first-token cost, so a
 /// turn only carries the families its message plausibly needs.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -221,6 +222,7 @@ const STOCK_TOOLS: &[&str] = &[
     "list_tasks_by_date_range",
     "rename_task",
     "reschedule_task",
+    "reschedule_matching_tasks",
 ];
 
 impl ToolFamily {
@@ -252,6 +254,7 @@ impl ToolFamily {
             "batch_create_tasks"
             | "batch_delete_tasks"
             | "delete_matching_tasks"
+            | "reschedule_matching_tasks"
             | "cancel_task_by_keywords"
             | "organize_timeline_into_sections" => Some(ToolFamily::Bulk),
             "duplicate_task" | "restore_task" | "link_tasks" | "get_task_stats" => {
@@ -614,7 +617,7 @@ mod tests {
     #[test]
     fn tool_definitions_are_well_formed() {
         let defs = tool_definitions();
-        assert_eq!(defs.len(), 48);
+        assert_eq!(defs.len(), 49);
         for def in defs {
             let name = def
                 .get("function")
@@ -1186,6 +1189,7 @@ mod tests {
             ("delete_subtask", "tasks"),
             ("reorder_subtasks", "tasks"),
             ("reschedule_task", "tasks"),
+            ("reschedule_matching_tasks", "tasks"),
             ("batch_create_tasks", "tasks"),
             ("batch_delete_tasks", "tasks"),
             ("add_event", "tasks"),

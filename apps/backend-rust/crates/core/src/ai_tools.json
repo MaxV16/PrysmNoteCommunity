@@ -3,7 +3,7 @@
     "type": "function",
     "function": {
       "name": "search_tasks",
-      "description": "Search tasks by query string and optional date/priority/list filters. Returns parent tasks (not subtasks) by default - up to 250 matches with title, date, priority, status and description snippet. To include subtasks in results, set include_subtasks=true. The user cannot see ids - identify tasks to the user by title + date + description, never by id. If the result has a \"truncated\": true field, only the first part of the matches was returned and \"omitted\" says how many more exist - re-run this same search after acting on the shown ones to fetch the rest (relevant for sweeping all matching tasks). To collect ALL tasks matching a query (e.g. 'delete all tasks called work'), call with the query and NO date filters. The \"Inbox\" smart list is NOT a stored list: it is every task with no start_date and no due_date, so pass undated=true for it (NEVER search for the text \"inbox\" - that matches nothing). To scope to a named list, pass list_name (resolved case-insensitively) instead of list_id.",
+      "description": "Search tasks by query string and optional date/priority/list filters. Returns parent tasks (not subtasks) by default - up to 250 matches with title, date, priority, status and description snippet. To include subtasks in results, set include_subtasks=true. To find only NOT-DONE / open tasks, set open_only=true and NEVER put words like 'not done' or 'open' in query (they would match titles/descriptions). The user cannot see ids - identify tasks to the user by title + date + description, never by id. If the result has a \"truncated\": true field, only the first part of the matches was returned and \"omitted\" says how many more exist - re-run this same search after acting on the shown ones to fetch the rest (relevant for sweeping all matching tasks). To collect ALL tasks matching a query (e.g. 'delete all tasks called work'), call with the query and NO date filters. The \"Inbox\" smart list is NOT a stored list: it is every task with no start_date and no due_date, so pass undated=true for it (NEVER search for the text \"inbox\" - that matches nothing). To scope to a named list, pass list_name (resolved case-insensitively, ignoring spaces/punctuation differences) instead of list_id; an unknown list_name returns an error instead of silently searching every list.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -42,6 +42,10 @@
           "include_subtasks": {
             "type": "boolean",
             "description": "if true, include subtasks in results; default false returns only parent tasks"
+          },
+          "open_only": {
+            "type": "boolean",
+            "description": "if true, return only open (not done / not cancelled) tasks; default false returns every status. Use this for 'not done', 'open', 'unfinished', 'remaining' or 'still to do' requests instead of putting those words in query."
           }
         },
         "required": []
@@ -350,7 +354,7 @@
     "type": "function",
     "function": {
       "name": "reschedule_task",
-      "description": "Reschedule a task to a new date/time with conflict checking. Dates must be YYYY-MM-DD; copy them from the calendar in the system prompt for relative days. task_id accepts the task id OR the exact title. If several tasks share the title, the most recent one is used: this changes exactly ONE task per call, so never call it again to handle a namesake.",
+      "description": "Reschedule ONE task to a new date/time with conflict checking. Dates must be YYYY-MM-DD; copy them from the calendar in the system prompt for relative days. task_id accepts the task id OR the exact title. If several tasks share the title, the most recent one is used: this changes exactly ONE task per call, so NEVER call it in a loop over many tasks. For a scope (a list, a date range, the Inbox, or a keyword sweep) that moves several tasks, use reschedule_matching_tasks ONCE instead.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -381,6 +385,63 @@
         "required": [
           "task_id"
         ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "reschedule_matching_tasks",
+      "description": "Reschedule EVERY open task matching a scope to a new date/time in ONE call. Use this for any scoped bulk move: a list (e.g. 'move the not-done tasks in Wishlist to 2027-10-10'), a date range, the Inbox, or a keyword. It selects the matching tasks server-side, so you never have to search, collect ids and call reschedule_task one by one. By default only open tasks are moved; done and cancelled tasks are left alone (pass include_done=true only if the user explicitly wants those moved too). Do NOT put 'not done' or 'open' in query - that is the default behavior. Pass new_start_date (YYYY-MM-DD) for the new date; unless you also pass new_due_date, due_date is set to the same day. Returns the real rescheduled_count and the titles with their previous and new dates, so report exactly what changed.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "optional text query to narrow which tasks to move (title/description). Omit to move every open task in the scope - do NOT put status words like 'not done' here."
+          },
+          "date_from": {
+            "type": "string",
+            "description": "YYYY-MM-DD optional start of the current-date range to select tasks from"
+          },
+          "date_to": {
+            "type": "string",
+            "description": "YYYY-MM-DD optional end of the current-date range to select tasks from"
+          },
+          "list_id": {
+            "type": "string",
+            "description": "optional list id to scope the move"
+          },
+          "list_name": {
+            "type": "string",
+            "description": "optional list name to scope the move (case-insensitive; spacing/punctuation differences are ignored); use \"Inbox\" for undated tasks"
+          },
+          "undated": {
+            "type": "boolean",
+            "description": "true selects only tasks with NO start_date and NO due_date (the Inbox)"
+          },
+          "include_done": {
+            "type": "boolean",
+            "description": "if true, also move done/cancelled tasks; default false moves only open (not done) tasks"
+          },
+          "new_start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD new date to move the matching tasks to (also sets due_date to this day unless new_due_date is passed)"
+          },
+          "new_due_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD new due date; optional if you already pass new_start_date for a single target day"
+          },
+          "new_start_time": {
+            "type": "string",
+            "description": "HH:MM 24h clock time to set on every matched task (e.g. 10:00 for 10am)"
+          },
+          "new_end_time": {
+            "type": "string",
+            "description": "HH:MM 24h clock end time to set on every matched task"
+          }
+        },
+        "required": []
       }
     }
   },

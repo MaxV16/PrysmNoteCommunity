@@ -6,7 +6,7 @@
 //! messages to feed back to the model. Payload shapes match the Python backend
 //! so the agent behaves identically after the Rust cutover.
 //!
-//! This unit covers the 48 CORE tools (tasks, tags, lists, subtasks, watchlist
+//! This unit covers the 49 CORE tools (tasks, tags, lists, subtasks, watchlist
 //! and habits). EE tools (finance, countdown, quadrant, focus, GitHub, Slack,
 //! workflow, OpenClaw) are registered elsewhere and are out of scope here.
 
@@ -287,6 +287,7 @@ async fn dispatch(state: &AppState, user_id: Uuid, name: &str, args: &Value) -> 
         "suggest_subtasks" => tool_suggest_subtasks(state, user_id, args).await,
         "detect_conflicts" => tool_detect_conflicts(state, user_id, args).await,
         "reschedule_task" => tool_reschedule_task(state, user_id, args).await,
+        "reschedule_matching_tasks" => tool_reschedule_matching_tasks(state, user_id, args).await,
         "list_tasks_by_date_range" => tool_list_tasks_by_date_range(state, user_id, args).await,
         "suggest_best_time" => tool_suggest_best_time(state, user_id, args).await,
         "get_upcoming_deadlines" => tool_get_upcoming_deadlines(state, user_id, args).await,
@@ -730,6 +731,13 @@ fn bounded_list_payload(
     serde_json::to_string(&Value::Object(trimmed)).unwrap_or_default()
 }
 
+fn compact_list_name(name: &str) -> String {
+    name.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
 async fn resolve_list_id_by_name(
     conn: &mut PgConnection,
     user_id: Uuid,
@@ -739,10 +747,12 @@ async fn resolve_list_id_by_name(
     if needle.is_empty() {
         return Ok(None);
     }
+    let compact_needle = compact_list_name(&needle);
     let rows = sql_query!("SELECT id, name FROM lists WHERE user_id = $1")
         .bind(user_id)
         .fetch_all(&mut *conn)
         .await?;
+    let mut compact_match: Option<Uuid> = None;
     let mut substring: Option<Uuid> = None;
     for row in &rows {
         let id: Uuid = row.try_get("id")?;
@@ -751,14 +761,19 @@ async fn resolve_list_id_by_name(
         if normalized == needle {
             return Ok(Some(id));
         }
+        let compact = compact_list_name(&normalized);
+        if !compact_needle.is_empty() && compact == compact_needle && compact_match.is_none() {
+            compact_match = Some(id);
+        }
         if substring.is_none() && normalized.contains(&needle) {
             substring = Some(id);
         }
     }
-    Ok(substring)
+    Ok(compact_match.or(substring))
 }
 
 /// Push the shared search scope filters onto a query builder.
+#[allow(clippy::too_many_arguments)]
 fn push_scope(
     qb: &mut QueryBuilder<sqlx::Postgres>,
     date_from: Option<NaiveDate>,
@@ -768,7 +783,11 @@ fn push_scope(
     resolved_list: Option<Uuid>,
     undated: bool,
     include_subtasks: bool,
+    open_only: bool,
 ) {
+    if open_only {
+        qb.push(" AND status::text NOT IN ('done', 'cancelled')");
+    }
     if let Some(df) = date_from {
         qb.push(" AND start_date >= ").push_bind(df);
     }
@@ -807,11 +826,15 @@ async fn scoped_tasks(
     undated: bool,
     limit: i64,
     include_subtasks: bool,
+    open_only: bool,
 ) -> Result<(Vec<Task>, Option<String>, bool), sqlx::Error> {
     let mut qb: QueryBuilder<sqlx::Postgres> = QueryBuilder::new("SELECT ");
     qb.push(COLUMNS);
     qb.push(" FROM tasks WHERE user_id = ").push_bind(user_id);
     qb.push(" AND deleted_at IS NULL");
+    if open_only {
+        qb.push(" AND status::text NOT IN ('done', 'cancelled')");
+    }
     if !include_subtasks {
         qb.push(" AND parent_task_id IS NULL");
     }
@@ -912,11 +935,12 @@ async fn tool_search_tasks(state: &AppState, user_id: Uuid, args: &Value) -> Too
     let list_name = arg_str(args, "list_name");
     let mut undated = arg_bool(args, "undated");
     let include_subtasks = arg_bool(args, "include_subtasks");
+    let open_only = arg_bool(args, "open_only");
     let q_lower = query.trim().to_lowercase();
 
     let found_tasks: Vec<Task> = if q_lower.is_empty() {
         let mut tx = begin(state, user_id).await?;
-        let (scoped, _unmatched, _applied) = scoped_tasks(
+        let (scoped, unmatched, _applied) = scoped_tasks(
             &mut *tx,
             user_id,
             None,
@@ -927,9 +951,17 @@ async fn tool_search_tasks(state: &AppState, user_id: Uuid, args: &Value) -> Too
             undated,
             TOOL_SEARCH_MAX,
             include_subtasks,
+            open_only,
         )
         .await
         .map_err(db_err)?;
+        if let Some(name) = unmatched {
+            tx.rollback().await.ok();
+            return ok_obj(json!({
+                "error": format!("No list named '{name}' was found, so nothing was searched. Check the exact list name (spelling differences like 'Wish list' and 'Wishlist' are matched automatically)."),
+                "found": 0,
+            }));
+        }
         tx.commit().await.map_err(db_err)?;
         scoped
             .into_iter()
@@ -942,12 +974,20 @@ async fn tool_search_tasks(state: &AppState, user_id: Uuid, args: &Value) -> Too
         let mut resolved_list = list_arg.and_then(safe_uuid_str);
         let mut tx = begin(state, user_id).await?;
         if resolved_list.is_none() {
-            if let Some(lname) = list_name {
+            if let Some(lname) = list_name.filter(|s| !s.trim().is_empty()) {
                 resolved_list = resolve_list_id_by_name(&mut *tx, user_id, lname)
                     .await
                     .map_err(db_err)?;
-                if resolved_list.is_none() && is_inbox_alias(Some(lname)) {
-                    undated = true;
+                if resolved_list.is_none() {
+                    if is_inbox_alias(Some(lname)) {
+                        undated = true;
+                    } else {
+                        tx.rollback().await.ok();
+                        return ok_obj(json!({
+                            "error": format!("No list named '{lname}' was found, so nothing was searched. Check the exact list name (spelling differences like 'Wish list' and 'Wishlist' are matched automatically)."),
+                            "found": 0,
+                        }));
+                    }
                 }
             }
         }
@@ -962,6 +1002,7 @@ async fn tool_search_tasks(state: &AppState, user_id: Uuid, args: &Value) -> Too
             resolved_list,
             undated,
             include_subtasks,
+            open_only,
         )
         .await
         {
@@ -985,6 +1026,7 @@ async fn tool_search_tasks(state: &AppState, user_id: Uuid, args: &Value) -> Too
                     resolved_list,
                     undated,
                     include_subtasks,
+                    open_only,
                 )
                 .await
                 .map_err(db_err)?;
@@ -1030,6 +1072,7 @@ async fn ranked_search(
     resolved_list: Option<Uuid>,
     undated: bool,
     include_subtasks: bool,
+    open_only: bool,
 ) -> Result<Vec<Task>, sqlx::Error> {
     let mut qb: QueryBuilder<sqlx::Postgres> = QueryBuilder::new("SELECT ");
     qb.push(COLUMNS);
@@ -1048,6 +1091,7 @@ async fn ranked_search(
         resolved_list,
         undated,
         include_subtasks,
+        open_only,
     );
     qb.push(" ORDER BY GREATEST(similarity(lower(title), ")
         .push_bind(q_lower);
@@ -1070,6 +1114,7 @@ async fn ilike_search(
     resolved_list: Option<Uuid>,
     undated: bool,
     include_subtasks: bool,
+    open_only: bool,
 ) -> Result<Vec<Task>, sqlx::Error> {
     let like = format!("%{query}%");
     let mut qb: QueryBuilder<sqlx::Postgres> = QueryBuilder::new("SELECT ");
@@ -1087,6 +1132,7 @@ async fn ilike_search(
         resolved_list,
         undated,
         include_subtasks,
+        open_only,
     );
     qb.push(" LIMIT ").push_bind(TOOL_SEARCH_MAX);
     let rows = qb.build().fetch_all(&mut *conn).await?;
@@ -1804,6 +1850,7 @@ async fn tool_delete_matching_tasks(state: &AppState, user_id: Uuid, args: &Valu
         undated,
         TOOL_SEARCH_MAX,
         false,
+        false,
     )
     .await
     .map_err(db_err)?;
@@ -2132,6 +2179,14 @@ async fn tool_reschedule_task(state: &AppState, user_id: Uuid, args: &Value) -> 
         );
     }
     let reason = arg_str(args, "reason").unwrap_or("").to_string();
+    let parsed_new_start = parse_date_arg(new_start);
+    let parsed_new_due = parse_date_arg(new_due);
+    if new_start.is_some() && parsed_new_start.is_none() {
+        return ok_obj(json!({ "error": "new_start_date must be a date in YYYY-MM-DD format" }));
+    }
+    if new_due.is_some() && parsed_new_due.is_none() {
+        return ok_obj(json!({ "error": "new_due_date must be a date in YYYY-MM-DD format" }));
+    }
 
     let mut tx = begin(state, user_id).await?;
     let Some(task_id) = resolve_task_id(&mut tx, user_id, &raw).await? else {
@@ -2146,10 +2201,10 @@ async fn tool_reschedule_task(state: &AppState, user_id: Uuid, args: &Value) -> 
         return ok_obj(json!({ "error": "Task not found" }));
     };
     if new_start.is_some() {
-        t.start_date = parse_date_arg(new_start);
+        t.start_date = parsed_new_start;
     }
     if new_due.is_some() {
-        t.due_date = parse_date_arg(new_due);
+        t.due_date = parsed_new_due;
     }
     if new_start_time.is_some() {
         t.start_time = new_start_time;
@@ -2201,6 +2256,154 @@ async fn tool_reschedule_task(state: &AppState, user_id: Uuid, args: &Value) -> 
         "new_end_time": t.end_time.map(|v| v.format("%H:%M").to_string()),
         "reason": reason,
         "conflicts": conflict_info,
+    }))
+}
+
+async fn tool_reschedule_matching_tasks(
+    state: &AppState,
+    user_id: Uuid,
+    args: &Value,
+) -> ToolResult {
+    let query = arg_str(args, "query");
+    let date_from = arg_str(args, "date_from");
+    let date_to = arg_str(args, "date_to");
+    let list_arg = arg_str(args, "list_id");
+    let list_name = arg_str(args, "list_name");
+    let undated = arg_bool(args, "undated");
+    let include_done = arg_bool(args, "include_done");
+    let new_start_raw = arg_str(args, "new_start_date");
+    let new_due_raw = arg_str(args, "new_due_date");
+    let start_time_raw = arg_str(args, "new_start_time");
+    let end_time_raw = arg_str(args, "new_end_time");
+
+    let has_scope = query.map(|q| !q.trim().is_empty()).unwrap_or(false)
+        || date_from.is_some()
+        || date_to.is_some()
+        || list_arg.map(|s| !s.is_empty()).unwrap_or(false)
+        || list_name.map(|s| !s.trim().is_empty()).unwrap_or(false)
+        || undated;
+    if !has_scope {
+        return ok_obj(json!({
+            "error": "Refusing to reschedule: no scope given. Pass a query, a date range, list_id/list_name, or undated=true.",
+            "rescheduled_count": 0,
+        }));
+    }
+
+    let parsed_new_start = parse_date_arg(new_start_raw);
+    let parsed_new_due = parse_date_arg(new_due_raw);
+    if new_start_raw.is_some() && parsed_new_start.is_none() {
+        return ok_obj(json!({
+            "error": "new_start_date must be a date in YYYY-MM-DD format",
+            "rescheduled_count": 0,
+        }));
+    }
+    if new_due_raw.is_some() && parsed_new_due.is_none() {
+        return ok_obj(json!({
+            "error": "new_due_date must be a date in YYYY-MM-DD format",
+            "rescheduled_count": 0,
+        }));
+    }
+    let new_start_time = parse_time_arg(start_time_raw);
+    let new_end_time = parse_time_arg(end_time_raw);
+    if start_time_raw.is_some() && new_start_time.is_none() {
+        return ok_obj(json!({
+            "error": "new_start_time must be a clock time such as 10:00 or 10am",
+            "rescheduled_count": 0,
+        }));
+    }
+    if end_time_raw.is_some() && new_end_time.is_none() {
+        return ok_obj(json!({
+            "error": "new_end_time must be a clock time such as 11:00 or 11am",
+            "rescheduled_count": 0,
+        }));
+    }
+    if parsed_new_start.is_none()
+        && parsed_new_due.is_none()
+        && new_start_time.is_none()
+        && new_end_time.is_none()
+    {
+        return ok_obj(json!({
+            "error": "Refusing to reschedule: pass at least one of new_start_date, new_due_date, new_start_time or new_end_time.",
+            "rescheduled_count": 0,
+        }));
+    }
+
+    let mut tx = begin(state, user_id).await?;
+    let (scoped, unmatched_name, _applied) = scoped_tasks(
+        &mut *tx,
+        user_id,
+        query,
+        parse_date_arg(date_from),
+        parse_date_arg(date_to),
+        list_arg,
+        list_name,
+        undated,
+        TOOL_SEARCH_MAX,
+        false,
+        !include_done,
+    )
+    .await
+    .map_err(db_err)?;
+    if let Some(name) = unmatched_name {
+        tx.rollback().await.ok();
+        return ok_obj(json!({
+            "error": format!("No list named '{name}' was found, so nothing was rescheduled."),
+            "rescheduled_count": 0,
+        }));
+    }
+
+    let targets: Vec<Task> = scoped
+        .into_iter()
+        .filter(|t| t.parent_task_id.is_none())
+        .collect();
+    let mut changed_titles: Vec<Value> = Vec::new();
+    let rescheduled = targets.len();
+    for mut t in targets {
+        let previous_start = t.start_date.map(|d| d.to_string());
+        let previous_due = t.due_date.map(|d| d.to_string());
+        if let Some(d) = parsed_new_start {
+            t.start_date = Some(d);
+            if parsed_new_due.is_none() {
+                t.due_date = Some(d);
+            }
+        }
+        if let Some(d) = parsed_new_due {
+            t.due_date = Some(d);
+        }
+        if new_start_time.is_some() {
+            t.start_time = new_start_time;
+        }
+        if new_end_time.is_some() {
+            t.end_time = new_end_time;
+        }
+        tasks::persist_task(&mut *tx, &t).await.map_err(db_err)?;
+        if changed_titles.len() < 50 {
+            changed_titles.push(json!({
+                "title": t.title,
+                "previous_start_date": previous_start,
+                "previous_due_date": previous_due,
+                "new_start_date": t.start_date.map(|d| d.to_string()),
+                "new_due_date": t.due_date.map(|d| d.to_string()),
+            }));
+        }
+    }
+    tx.commit().await.map_err(db_err)?;
+
+    let mut note = if include_done {
+        "All matching tasks (including done/cancelled) were rescheduled.".to_string()
+    } else {
+        "Only open (not done) tasks were rescheduled; done and cancelled tasks were left unchanged."
+            .to_string()
+    };
+    if (rescheduled as i64) >= TOOL_SEARCH_MAX {
+        note.push_str(
+            " More matches may remain: call reschedule_matching_tasks again with the same scope.",
+        );
+    }
+    ok_obj(json!({
+        "rescheduled_count": rescheduled,
+        "rescheduled_titles": changed_titles,
+        "note": note,
     }))
 }
 
@@ -4658,6 +4861,142 @@ mod tests {
         )
         .await;
         assert_eq!(first_content(&detail)["reminder_at"], Value::Null);
+
+        for sql in [
+            "DELETE FROM tasks WHERE user_id = $1",
+            "DELETE FROM lists WHERE user_id = $1",
+            "DELETE FROM users WHERE id = $1",
+        ] {
+            sql_query!(sql)
+                .bind(user.id)
+                .execute(&state.pool)
+                .await
+                .expect("cleanup");
+        }
+    }
+
+    #[test]
+    fn compact_list_name_ignores_spaces_and_punctuation() {
+        assert_eq!(compact_list_name("Wish list"), "wishlist");
+        assert_eq!(compact_list_name("Wishlist!"), "wishlist");
+        assert_eq!(compact_list_name("  Grocery-List "), "grocerylist");
+    }
+
+    #[tokio::test]
+    async fn scoped_open_search_and_bulk_reschedule_by_list() {
+        let Some(state) = live_state() else {
+            return;
+        };
+        let email = format!("rust-ai-bulk-move-{}@test.local", Uuid::new_v4());
+        let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
+            .await
+            .expect("create user");
+
+        let call = |id: &'static str, name: &'static str, args: Value| {
+            json!({
+                "id": id,
+                "function": { "name": name, "arguments": serde_json::to_string(&args).unwrap() },
+            })
+        };
+        let run = |calls: Vec<Value>| {
+            let state = &state;
+            let user_id = user.id;
+            async move {
+                let out = execute_tool_calls(state, user_id, &calls).await;
+                first_content(&out)
+            }
+        };
+
+        for list in ["Wishlist", "Other"] {
+            sql_query!("INSERT INTO lists (user_id, name, position) VALUES ($1, $2, 0)")
+                .bind(user.id)
+                .bind(list)
+                .execute(&state.pool)
+                .await
+                .expect("create list");
+        }
+        for (i, title) in ["Wish A", "Wish B", "Wish C", "Wish Done"]
+            .iter()
+            .enumerate()
+        {
+            let created = run(vec![call(
+                "c1",
+                "create_task",
+                json!({ "title": title, "list_name": "Wishlist" }),
+            )])
+            .await;
+            assert_eq!(created["created"], true, "create {title}: {created} on {i}");
+        }
+        let created = run(vec![call(
+            "c2",
+            "create_task",
+            json!({ "title": "Other task", "list_name": "Other" }),
+        )])
+        .await;
+        assert_eq!(created["created"], true);
+        let done = run(vec![call(
+            "c3",
+            "complete_task",
+            json!({ "task_id": "Wish Done" }),
+        )])
+        .await;
+        assert_eq!(done["completed"], true);
+
+        // "Wish list" resolves to the stored "Wishlist" list, and open_only
+        // returns the three open tasks, never the done one or Other.
+        let searched = run(vec![call(
+            "c4",
+            "search_tasks",
+            json!({ "list_name": "Wish list", "open_only": true }),
+        )])
+        .await;
+        assert_eq!(searched["found"], 3, "open search: {searched}");
+        for task in searched["tasks"].as_array().unwrap() {
+            assert_ne!(task["status"], "done");
+            assert_ne!(task["title"], "Other task");
+        }
+
+        // A genuinely missing list is an error, never a silent empty success.
+        let missing = run(vec![call(
+            "c5",
+            "search_tasks",
+            json!({ "list_name": "No Such List", "open_only": true }),
+        )])
+        .await;
+        assert!(missing["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("No list named 'No Such List'"));
+
+        let moved = run(vec![call(
+            "c6",
+            "reschedule_matching_tasks",
+            json!({ "list_name": "Wish list", "new_start_date": "2027-10-10" }),
+        )])
+        .await;
+        assert_eq!(moved["rescheduled_count"], 3, "bulk move: {moved}");
+        assert_eq!(moved["rescheduled_titles"].as_array().unwrap().len(), 3);
+
+        let rows = sql_query!(
+            "SELECT title, start_date::text AS start_date, due_date::text AS due_date, status::text AS status \
+             FROM tasks WHERE user_id = $1 AND deleted_at IS NULL ORDER BY title"
+        )
+        .bind(user.id)
+        .fetch_all(&state.pool)
+        .await
+        .expect("read tasks");
+        for row in rows {
+            let title: String = row.get("title");
+            let start: Option<String> = row.get("start_date");
+            let due: Option<String> = row.get("due_date");
+            if matches!(title.as_str(), "Wish A" | "Wish B" | "Wish C") {
+                assert_eq!(start.as_deref(), Some("2027-10-10"), "{title}");
+                assert_eq!(due.as_deref(), Some("2027-10-10"), "{title}");
+            } else {
+                assert_eq!(start, None, "{title} must not move");
+                assert_eq!(due, None, "{title} must not move");
+            }
+        }
 
         for sql in [
             "DELETE FROM tasks WHERE user_id = $1",
