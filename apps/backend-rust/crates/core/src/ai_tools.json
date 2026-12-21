@@ -392,7 +392,7 @@
     "type": "function",
     "function": {
       "name": "reschedule_matching_tasks",
-      "description": "Reschedule EVERY open task matching a scope to a new date/time in ONE call. Use this for any scoped bulk move: a list (e.g. 'move the not-done tasks in Wishlist to 2027-10-10'), a date range, the Inbox, or a keyword. It selects the matching tasks server-side, so you never have to search, collect ids and call reschedule_task one by one. By default only open tasks are moved; done and cancelled tasks are left alone (pass include_done=true only if the user explicitly wants those moved too). Do NOT put 'not done' or 'open' in query - that is the default behavior. Pass new_start_date (YYYY-MM-DD) for the new date; unless you also pass new_due_date, due_date is set to the same day. Returns the real rescheduled_count and the titles with their previous and new dates, so report exactly what changed.",
+      "description": "Reschedule EVERY open task matching a scope to a new date/time in ONE call. Use this for any scoped bulk move: a list (e.g. 'move the not-done tasks in Wishlist to 2027-10-10'), a date range, the Inbox, or a keyword. It selects the matching tasks server-side, so you never have to search, collect ids and call reschedule_task one by one. By default only open tasks are moved; done and cancelled tasks are left alone (pass include_done=true only if the user explicitly wants those moved too). Do NOT put 'not done' or 'open' in query - that is the default behavior. Pass new_start_date (YYYY-MM-DD) for the new date; unless you also pass new_due_date, due_date is set to the same day. Returns the real rescheduled_count and the titles with their previous and new dates, so report exactly what changed. date_from/date_to are SOURCE filters for where tasks currently are; never copy the destination new_start_date/new_due_date into them (omit them for a plain list move).",
       "parameters": {
         "type": "object",
         "properties": {
@@ -402,11 +402,11 @@
           },
           "date_from": {
             "type": "string",
-            "description": "YYYY-MM-DD optional start of the current-date range to select tasks from"
+            "description": "YYYY-MM-DD optional SOURCE filter for tasks currently on/from/within this date; never pass the destination date here"
           },
           "date_to": {
             "type": "string",
-            "description": "YYYY-MM-DD optional end of the current-date range to select tasks from"
+            "description": "YYYY-MM-DD optional SOURCE filter for tasks currently on/from/within this date; never pass the destination date here"
           },
           "list_id": {
             "type": "string",
@@ -872,7 +872,8 @@
         "type": "object",
         "properties": {
           "task_id": {
-            "type": "string"
+            "type": "string",
+            "description": "task UUID or exact/partial title of the task to copy"
           }
         },
         "required": [

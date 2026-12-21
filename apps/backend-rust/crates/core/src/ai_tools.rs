@@ -377,8 +377,12 @@ pub fn is_delete_request(message: &str) -> bool {
 pub fn is_delete_confirmation(message: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
+        // Confirmations must be short: a bare "yes/confirm/go ahead" plus at
+        // most a pronoun target, or "delete/remove/trash it|them|all|that".
+        // An unanchored "delete all" match made "delete all tasks in the
+        // Reading list" look like a confirmation and skipped the safety guard.
         Regex::new(
-            r"(?i)^\s*(?:yes|yeah|yep|yup|y|sure|ok(?:ay)?|confirm(?:ed)?|go ahead|do it|please do|delete (?:it|them|all|that)|remove (?:it|them|all|that)|trash (?:it|them|all|that)|i(?:'m| am) sure)\b|\b(?:yes|confirm(?:ed)?|go ahead|i(?:'m| am) sure)\b",
+            r"(?i)^\s*(?:(?:yes|yeah|yep|yup|y|sure|ok(?:ay)?|confirm(?:ed)?|go\s+ahead|do\s+it|please\s+do|i(?:'m|\s+am|\s*m)\s+sure)(?:[\s,!.]+(?:yes|yeah|yep|yup|y|sure|ok(?:ay)?|confirm(?:ed)?|go\s+ahead|do\s+it|please(?:\s+do)?|now|thanks|i(?:'m|\s+am|\s*m)\s+sure|(?:delete|remove|trash)\s+(?:it|them|all|that|these|those)|it|them|all|that|these|those))*[\s.!]*|(?:delete|remove|trash)\s+(?:it|them|all|that|these|those)(?:\s+(?:please|now|thanks))?[\s.!]*)\s*$",
         )
         .expect("valid delete confirmation regex")
     });
@@ -825,9 +829,18 @@ mod tests {
         assert!(needs_delete_confirmation(
             "remove The Matrix from my watchlist"
         ));
+        assert!(needs_delete_confirmation(
+            "delete all tasks in the Reading list"
+        ));
+        assert!(needs_delete_confirmation(
+            "remove The Matrix from my watchlist"
+        ));
         assert!(!needs_delete_confirmation("yes delete it"));
         assert!(!needs_delete_confirmation("yes im sure delete it"));
         assert!(!needs_delete_confirmation("confirm, go ahead"));
+        assert!(!needs_delete_confirmation("delete them"));
+        assert!(!needs_delete_confirmation("remove it please"));
+        assert!(!is_delete_confirmation("ok delete all tasks in reading"));
         assert!(!needs_delete_confirmation(
             "what happens when I delete a task?"
         ));

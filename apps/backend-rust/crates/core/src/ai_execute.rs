@@ -10,7 +10,7 @@
 //! and habits). EE tools (finance, countdown, quadrant, focus, GitHub, Slack,
 //! workflow, OpenClaw) are registered elsewhere and are out of scope here.
 
-use crate::compat::{Duration, NaiveDate, NaiveTime, Utc};
+use crate::compat::{Duration, NaiveDate, NaiveTime, Utc, Weekday};
 use axum::http::HeaderMap;
 use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, QueryBuilder, Row};
@@ -65,6 +65,168 @@ const GENERIC_SUGGESTIONS: [&str; 5] = [
 
 pub type ToolResult = Result<Vec<String>, ApiError>;
 
+fn weekday_index(day: Weekday) -> u32 {
+    match day {
+        Weekday::Mon => 0,
+        Weekday::Tue => 1,
+        Weekday::Wed => 2,
+        Weekday::Thu => 3,
+        Weekday::Fri => 4,
+        Weekday::Sat => 5,
+        Weekday::Sun => 6,
+    }
+}
+
+fn weekday_from_token(token: &str) -> Option<u32> {
+    match token.to_ascii_lowercase().as_str() {
+        "mon" | "monday" => Some(0),
+        "tue" | "tues" | "tuesday" => Some(1),
+        "wed" | "weds" | "wednesday" => Some(2),
+        "thu" | "thur" | "thurs" | "thursday" => Some(3),
+        "fri" | "friday" => Some(4),
+        "sat" | "saturday" => Some(5),
+        "sun" | "sunday" => Some(6),
+        _ => None,
+    }
+}
+
+/// The single weekday named in a message, for correcting an off-by-one date a
+/// weak model computed itself (for example Friday landing on Saturday). Skips
+/// messages with explicit calendar dates, relative day words, or several
+/// different weekdays, where the model's date should be trusted or the source
+/// and destination cannot be told apart.
+fn weekday_target_date(message: &str) -> Option<NaiveDate> {
+    let lower = message.to_lowercase();
+    let explicit = regex::Regex::new(
+        r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}(?:st|nd|rd|th)\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|\b(?:today|tomorrow|tmrw|tomo|tonight)\b",
+    )
+    .ok()?;
+    if explicit.is_match(&lower) {
+        return None;
+    }
+    let re = regex::Regex::new(
+        r"(?i)\b(?:mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b",
+    )
+    .ok()?;
+    let mut target: Option<u32> = None;
+    for m in re.find_iter(&lower) {
+        let Some(idx) = weekday_from_token(m.as_str()) else {
+            continue;
+        };
+        match target {
+            Some(prev) if prev != idx => return None,
+            None => target = Some(idx),
+            _ => {}
+        }
+    }
+    let target = target?;
+    let today = Utc::now().date_naive();
+    let ahead = (target + 7 - weekday_index(today.weekday())) % 7;
+    Some(today + Duration::days(ahead as i64))
+}
+
+fn correct_date_field(obj: &mut Map<String, Value>, key: &str, target: NaiveDate) {
+    let Some(raw) = obj.get(key).and_then(|v| v.as_str()) else {
+        return;
+    };
+    let Some(current) = parse_date_arg(Some(raw)) else {
+        return;
+    };
+    if weekday_index(current.weekday()) == weekday_index(target.weekday()) {
+        return;
+    }
+    if (current - target).num_days().abs() <= 7 {
+        obj.insert(
+            key.to_string(),
+            Value::String(target.format("%Y-%m-%d").to_string()),
+        );
+    }
+}
+
+/// `date_from`/`date_to` describe the tasks' CURRENT dates, not the target.
+/// Weak models copy the destination new_start_date into them, so a request
+/// like "move the reading list to 2027-11-11" matched only tasks already on
+/// 2027-11-11 and moved nothing. When another scope filter is present and the
+/// user named no source-date restriction, drop source filters that merely
+/// echo the destination.
+fn sanitize_bulk_reschedule_args(obj: &mut Map<String, Value>, message: &str) {
+    let non_empty = |key: &str| {
+        obj.get(key)
+            .and_then(|v| v.as_str())
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+    };
+    let has_other_scope = non_empty("list_name")
+        || non_empty("list_id")
+        || non_empty("query")
+        || obj
+            .get("undated")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+    if !has_other_scope {
+        return;
+    }
+    let lower = message.to_lowercase();
+    if let Ok(source_re) = regex::Regex::new(
+        r"(?i)\b(?:from|on|due|scheduled|before|after|between|until|overdue|earlier|later|spanning|starting|ending)\b",
+    ) {
+        if source_re.is_match(&lower) {
+            return;
+        }
+    }
+    let dest_start = obj.get("new_start_date").and_then(|v| v.as_str());
+    let dest_due = obj.get("new_due_date").and_then(|v| v.as_str());
+    let echoes_dest = |key: &str| {
+        obj.get(key)
+            .and_then(|v| v.as_str())
+            .map(|v| Some(v) == dest_start || Some(v) == dest_due)
+            .unwrap_or(false)
+    };
+    let drop_from = echoes_dest("date_from");
+    let drop_to = echoes_dest("date_to");
+    if drop_from {
+        obj.remove("date_from");
+    }
+    if drop_to {
+        obj.remove("date_to");
+    }
+}
+
+fn normalize_tool_args_for_message(tool: &str, args: &mut Value, message: &str) {
+    let Some(obj) = args.as_object_mut() else {
+        return;
+    };
+    if tool == "reschedule_matching_tasks" {
+        sanitize_bulk_reschedule_args(obj, message);
+    }
+    let Some(target) = weekday_target_date(message) else {
+        return;
+    };
+    match tool {
+        "reschedule_task" | "reschedule_matching_tasks" => {
+            correct_date_field(obj, "new_start_date", target);
+            correct_date_field(obj, "new_due_date", target);
+        }
+        "create_task" | "add_event" => {
+            correct_date_field(obj, "start_date", target);
+            correct_date_field(obj, "due_date", target);
+        }
+        "update_task" => {
+            if let Some(fields) = obj.get_mut("fields").and_then(|v| v.as_object_mut()) {
+                correct_date_field(fields, "start_date", target);
+                correct_date_field(fields, "due_date", target);
+            }
+            correct_date_field(obj, "start_date", target);
+            correct_date_field(obj, "due_date", target);
+        }
+        "list_tasks_by_date_range" | "delete_matching_tasks" => {
+            correct_date_field(obj, "date_from", target);
+            correct_date_field(obj, "date_to", target);
+        }
+        _ => {}
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------
@@ -94,7 +256,7 @@ pub(crate) async fn execute_tool_calls_outcome(
     user_id: Uuid,
     tool_calls: &[Value],
 ) -> (Vec<Value>, bool) {
-    execute_tool_calls_outcome_guarded(state, user_id, tool_calls, false, false).await
+    execute_tool_calls_outcome_guarded(state, user_id, tool_calls, false, false, None).await
 }
 
 /// Message-aware variant: when the user message is a scoped bulk reschedule,
@@ -113,6 +275,7 @@ pub(crate) async fn execute_tool_calls_outcome_for_message(
         tool_calls,
         crate::ai_tools::wants_bulk_reschedule(user_message),
         crate::ai_tools::needs_delete_confirmation(user_message),
+        Some(user_message),
     )
     .await
 }
@@ -123,6 +286,7 @@ async fn execute_tool_calls_outcome_guarded(
     tool_calls: &[Value],
     block_single_reschedule: bool,
     block_unconfirmed_delete: bool,
+    user_message: Option<&str>,
 ) -> (Vec<Value>, bool) {
     let truncated = tool_calls.len() > MAX_TOOL_CALLS_PER_ROUND;
     let calls = if truncated {
@@ -155,7 +319,7 @@ async fn execute_tool_calls_outcome_guarded(
             .and_then(|f| f.get("arguments"))
             .and_then(|a| a.as_str())
             .unwrap_or("{}");
-        let args: Value = match serde_json::from_str::<Value>(args_raw) {
+        let mut args: Value = match serde_json::from_str::<Value>(args_raw) {
             Ok(v) if v.is_object() => v,
             Ok(_) => {
                 // Python calls `args.get(...)` on the parsed value; a non-dict
@@ -197,6 +361,9 @@ async fn execute_tool_calls_outcome_guarded(
                 }))),
             ));
             continue;
+        }
+        if let Some(message) = user_message {
+            normalize_tool_args_for_message(name, &mut args, message);
         }
         let resource = crate::ai_tools::mutation_resource(name);
         // Refuse a second change to the same title within one turn (see
@@ -1025,7 +1192,8 @@ async fn tool_search_tasks(state: &AppState, user_id: Uuid, args: &Value) -> Too
     let open_only = arg_bool(args, "open_only");
     let q_lower = query.trim().to_lowercase();
 
-    let found_tasks: Vec<Task> = if q_lower.is_empty() {
+    let mut resolved_list = list_arg.and_then(safe_uuid_str);
+    let mut found_tasks: Vec<Task> = if q_lower.is_empty() {
         let mut tx = begin(state, user_id).await?;
         let (scoped, unmatched, _applied) = scoped_tasks(
             &mut *tx,
@@ -1058,7 +1226,6 @@ async fn tool_search_tasks(state: &AppState, user_id: Uuid, args: &Value) -> Too
             })
             .collect()
     } else {
-        let mut resolved_list = list_arg.and_then(safe_uuid_str);
         let mut tx = begin(state, user_id).await?;
         if resolved_list.is_none() {
             if let Some(lname) = list_name.filter(|s| !s.trim().is_empty()) {
@@ -1122,6 +1289,55 @@ async fn tool_search_tasks(state: &AppState, user_id: Uuid, args: &Value) -> Too
             }
         }
     };
+
+    // Subtasks are hidden from search by default. A bare title lookup that
+    // found no parent task should still find a matching subtask so the model
+    // can complete or rename it by name instead of claiming it does not exist.
+    if !q_lower.is_empty() && !include_subtasks && found_tasks.is_empty() {
+        let mut tx = begin(state, user_id).await?;
+        let rows = match ranked_search(
+            &mut *tx,
+            user_id,
+            &q_lower,
+            parse_date_arg(date_from),
+            parse_date_arg(date_to),
+            priority_min,
+            priority_max,
+            resolved_list,
+            undated,
+            true,
+            open_only,
+        )
+        .await
+        {
+            Ok(rows) => {
+                tx.commit().await.map_err(db_err)?;
+                rows
+            }
+            Err(_) => {
+                tx.rollback().await.ok();
+                let mut tx2 = begin(state, user_id).await?;
+                let rows = ilike_search(
+                    &mut *tx2,
+                    user_id,
+                    &query,
+                    parse_date_arg(date_from),
+                    parse_date_arg(date_to),
+                    priority_min,
+                    priority_max,
+                    resolved_list,
+                    undated,
+                    true,
+                    open_only,
+                )
+                .await
+                .map_err(db_err)?;
+                tx2.commit().await.map_err(db_err)?;
+                rows
+            }
+        };
+        found_tasks = rows;
+    }
 
     let found: Vec<Value> = found_tasks
         .iter()
@@ -1277,6 +1493,25 @@ fn build_create_request(
     // duration, so accept it explicitly and derive the end date here.
     let mut start_date = norm_date_arg(args, "start_date");
     let mut due_date = norm_date_arg(args, "due_date");
+    let mut start_time = norm_time_arg(args, "start_time");
+    // "remind me to call mum tomorrow at 5pm" often lands as reminder_at only.
+    // Fill the missing task date/time from the reminder instead of leaving a
+    // timeless task on the timeline.
+    if let Some(rem) = arg_str(args, "reminder_at") {
+        if let Some((date_part, time_part)) = rem.split_once('T') {
+            if start_date.is_none() && parse_date_arg(Some(date_part)).is_some() {
+                start_date = Some(date_part.to_string());
+            }
+            if start_time.is_none() {
+                let hhmm: String = time_part.chars().take(5).collect();
+                if let Some(t) = parse_time_arg(Some(&hhmm)) {
+                    start_time = Some(t.format("%H:%M:%S").to_string());
+                }
+            }
+        } else if start_date.is_none() && parse_date_arg(Some(rem)).is_some() {
+            start_date = Some(rem.to_string());
+        }
+    }
     // The stated duration wins over a model-computed due_date: the model used
     // to be off by one ("10 days" ending on day 9), and the user's period is
     // the authoritative input.
@@ -1298,7 +1533,7 @@ fn build_create_request(
         priority: task::normalize_priority(Some(priority)) as i64,
         start_date,
         due_date,
-        start_time: norm_time_arg(args, "start_time"),
+        start_time,
         end_time: norm_time_arg(args, "end_time"),
         recurrence_rule: arg_str(args, "recurrence_rule").map(|s| s.to_string()),
         recurrence_end_date: norm_date_arg(args, "recurrence_end_date"),
@@ -3271,10 +3506,13 @@ async fn tool_complete_task(state: &AppState, user_id: Uuid, args: &Value) -> To
 
 async fn tool_duplicate_task(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
     let raw = args.get("task_id").cloned().unwrap_or(Value::Null);
-    let Some(task_id) = safe_uuid(&raw) else {
-        return ok_obj(json!({ "error": "Invalid task_id format", "task_id": raw }));
-    };
     let mut tx = begin(state, user_id).await?;
+    // Accept a title as well as a UUID, like the other task tools; the model
+    // often passes the visible task name straight to duplicate_task.
+    let Some(task_id) = resolve_task_id(&mut *tx, user_id, &raw).await? else {
+        tx.rollback().await.ok();
+        return ok_obj(json!({ "error": "Task not found", "task_id": raw }));
+    };
     let Some(t) = task::find_task(&mut *tx, task_id, user_id, false)
         .await
         .map_err(db_err)?
@@ -4644,6 +4882,66 @@ mod tests {
     }
 
     #[test]
+    fn weekday_target_date_is_resolved_and_corrected() {
+        let target = weekday_target_date("move Dentist appointment to friday at 3pm and rename it")
+            .expect("friday target");
+        assert_eq!(weekday_index(target.weekday()), 4);
+        // A model passing the following Saturday must be pulled back to the
+        // Friday the user asked for.
+        let wrong = (target + Duration::days(1)).format("%Y-%m-%d").to_string();
+        let mut args = json!({
+            "task_id": "Dentist appointment",
+            "new_start_date": wrong,
+            "new_start_time": "15:00"
+        });
+        normalize_tool_args_for_message(
+            "reschedule_task",
+            &mut args,
+            "move Dentist appointment to friday at 3pm and rename it to Dentist checkup",
+        );
+        assert_eq!(
+            args["new_start_date"],
+            Value::String(target.format("%Y-%m-%d").to_string())
+        );
+        // Two weekdays or an explicit date are left alone.
+        assert!(weekday_target_date("move from friday to monday").is_none());
+        assert!(weekday_target_date("move to friday the 25th").is_none());
+    }
+
+    #[test]
+    fn bulk_reschedule_drops_destination_echoed_as_source_date() {
+        let mut args = json!({
+            "list_name": "reading",
+            "date_from": "2027-11-11",
+            "date_to": "2027-11-11",
+            "new_start_date": "2027-11-11"
+        });
+        normalize_tool_args_for_message(
+            "reschedule_matching_tasks",
+            &mut args,
+            "move the not done tasks in the reading list to the 11th of november 2027",
+        );
+        assert!(args.get("date_from").is_none());
+        assert!(args.get("date_to").is_none());
+        assert_eq!(args["new_start_date"], "2027-11-11");
+
+        // An explicit source range is preserved.
+        let mut source = json!({
+            "list_name": "reading",
+            "date_from": "2027-11-11",
+            "date_to": "2027-11-11",
+            "new_start_date": "2027-11-12"
+        });
+        normalize_tool_args_for_message(
+            "reschedule_matching_tasks",
+            &mut source,
+            "move tasks from friday to saturday",
+        );
+        assert_eq!(source["date_from"], "2027-11-11");
+        assert_eq!(source["new_start_date"], "2027-11-12");
+    }
+
+    #[test]
     fn payload_is_error_only_for_error_objects() {
         assert!(payload_is_error("{\"error\":\"Task not found\"}"));
         assert!(!payload_is_error("{\"created\":true}"));
@@ -4693,6 +4991,14 @@ mod tests {
         );
         assert_eq!(req.start_date.as_deref(), Some("2026-10-03"));
         assert_eq!(req.start_time.as_deref(), Some("14:00:00"));
+        let req = build_create_request(
+            &json!({ "title": "Call mum", "reminder_at": "2026-12-22T17:00:00Z" }),
+            "Call mum",
+            None,
+            None,
+        );
+        assert_eq!(req.start_date.as_deref(), Some("2026-12-22"));
+        assert_eq!(req.start_time.as_deref(), Some("17:00:00"));
         // Junk dates are dropped (like Python), never passed to the strict
         // validator, while spoken days now resolve to a real date.
         let req = build_create_request(
