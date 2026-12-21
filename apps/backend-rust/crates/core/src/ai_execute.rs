@@ -3633,7 +3633,12 @@ async fn tool_duplicate_task(state: &AppState, user_id: Uuid, args: &Value) -> T
 async fn tool_list_tags(state: &AppState, user_id: Uuid) -> ToolResult {
     let arr = tags::svc_list_tags(state, user_id).await?;
     let list = arr.as_array().cloned().unwrap_or_default();
-    ok_obj(json!({ "count": list.len(), "tags": list }))
+    let note = if list.is_empty() {
+        "No tags exist yet. add_tag_to_task creates a tag automatically, so call it with tag_name even when this list is empty."
+    } else {
+        "add_tag_to_task also creates a new tag if the name is not listed here."
+    };
+    ok_obj(json!({ "count": list.len(), "tags": list, "note": note }))
 }
 
 async fn tool_add_tag_to_task(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
@@ -3750,6 +3755,7 @@ async fn tool_create_list(state: &AppState, user_id: Uuid, args: &Value) -> Tool
     let list_id: Uuid = row.get("id");
     let list_name: String = row.get("name");
     tx.commit().await.map_err(db_err)?;
+    crate::lists::invalidate_lists(state, user_id).await;
     ok_obj(json!({ "created": true, "list": { "id": list_id.to_string(), "name": list_name } }))
 }
 
@@ -3831,6 +3837,7 @@ async fn tool_rename_list(state: &AppState, user_id: Uuid, args: &Value) -> Tool
         .await
         .map_err(db_err)?;
     tx.commit().await.map_err(db_err)?;
+    crate::lists::invalidate_lists(state, user_id).await;
     ok_obj(json!({ "renamed": true, "list": { "id": list_id.to_string(), "name": name } }))
 }
 
@@ -3889,6 +3896,7 @@ async fn tool_delete_list(state: &AppState, user_id: Uuid, args: &Value) -> Tool
         .await
         .map_err(db_err)?;
     tx.commit().await.map_err(db_err)?;
+    crate::lists::invalidate_lists(state, user_id).await;
     ok_obj(json!({
         "deleted": true,
         "list_id": raw_id,

@@ -898,7 +898,7 @@
     "type": "function",
     "function": {
       "name": "add_tag_to_task",
-      "description": "Add a tag to a task by tag name. If a tag with that name does not exist yet, it is created. Use list_tags first to see existing tags.",
+      "description": "Add a tag to a task by tag name. If a tag with that name does not exist yet, it is created automatically, so call this tool even when list_tags returns zero tags; never tell the user you cannot add a tag because none exist yet.",
       "parameters": {
         "type": "object",
         "properties": {

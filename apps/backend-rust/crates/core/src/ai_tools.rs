@@ -559,7 +559,7 @@ fn action_keywords() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
         Regex::new(
-            r"(?i)\b(?:delet\w*|remov\w*|creat\w*|schedul\w*|updat\w*|complet\w*|reschedul\w*|renam\w*|remind\w*|notif\w*|duplicat\w*|cancell?\w*|chang\w*|mark\w*|finish\w*|find|search\w*|mov\w*|add|ad|split|merge|post|send|share|dm|message|standup|stand|digest|slack|github|pull request|pr|issue|review|invite|react|comment|triage|repository|repo|channel)\b",
+            r"(?i)\b(?:delet\w*|remov\w*|creat\w*|schedul\w*|updat\w*|complet\w*|reschedul\w*|renam\w*|remind\w*|notif\w*|duplicat\w*|cancell?\w*|chang\w*|mark\w*|finish\w*|find|search\w*|mov\w*|add|ad|split|merge|post|send|share|dm|message|standup|stand|digest|slack|github|pull request|pr|issue|review|invite|react|comment|triage|repository|repo|channel|tag\w*|label\w*|categor\w*|put)\b",
         )
         .expect("valid action regex")
     })

@@ -32,7 +32,7 @@ fn lists_cache_key(user_id: Uuid) -> String {
 }
 
 /// Drop the user's cached list collection.
-async fn invalidate_lists(state: &AppState, user_id: Uuid) {
+pub(crate) async fn invalidate_lists(state: &AppState, user_id: Uuid) {
     crate::cache::cache_delete(&state.cache, &[lists_cache_key(user_id)]).await;
 }
 

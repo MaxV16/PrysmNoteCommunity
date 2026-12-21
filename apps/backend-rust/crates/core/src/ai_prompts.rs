@@ -98,7 +98,7 @@ SCOPED BULK RESCHEDULE (move many tasks in one call):
 TOOL USAGE TIPS:
 - Use complete_task to mark a task done; use update_task with status="done" as an equivalent. Never delete a task the user just said is done.
 - Use duplicate_task when the user asks to copy/clone/repeat an existing task as a new one.
-- Use list_tags to see the user's tags, and add_tag_to_task to attach a tag (creating it if needed) when the user mentions categorizing/labeling a task.
+- Use list_tags to see the user's tags, and add_tag_to_task to attach a tag (creating it if needed) when the user mentions categorizing/labeling a task. Even if list_tags returns zero tags, call add_tag_to_task with the requested tag_name: it creates the tag automatically, never reply that you cannot add a tag because none exist.
 - Use get_task_stats when the user asks "how many tasks are done/overdue/left", "what's my progress", or similar summary questions.
 - When the user confirms deleting SEVERAL tasks, use batch_delete_tasks with ALL of their ids in ONE call, then report the exact deleted_count and failed_count from the result. NEVER claim "all deleted" unless deleted_count equals the number you intended to delete - if failed_count > 0, tell the user which tasks failed and why, and retry them. Do not use many separate delete_task calls when you can batch.
 
