@@ -986,7 +986,8 @@
         "type": "object",
         "properties": {
           "list_id": {
-            "type": "string"
+            "type": "string",
+            "description": "List UUID OR exact/partial list name (for example \"Travel\")"
           },
           "name": {
             "type": "string"
@@ -1008,7 +1009,8 @@
         "type": "object",
         "properties": {
           "list_id": {
-            "type": "string"
+            "type": "string",
+            "description": "List UUID OR exact/partial list name (for example \"Travel\")"
           }
         },
         "required": [

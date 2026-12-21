@@ -3787,10 +3787,28 @@ async fn tool_rename_list(state: &AppState, user_id: Uuid, args: &Value) -> Tool
         return ok_obj(json!({ "error": "List name is required" }));
     }
     let raw_id = args.get("list_id").cloned().unwrap_or(Value::Null);
-    let Some(list_id) = safe_uuid(&raw_id) else {
-        return ok_obj(json!({ "error": "Invalid list_id format", "list_id": raw_id }));
-    };
     let mut tx = begin(state, user_id).await?;
+    let list_id = match safe_uuid(&raw_id) {
+        Some(id) => id,
+        None => {
+            let old_name = raw_id
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+                .or_else(|| arg_str(args, "list_name").map(str::to_string));
+            let resolved = match old_name {
+                Some(old_name) => resolve_list_id_by_name(&mut *tx, user_id, &old_name)
+                    .await
+                    .map_err(db_err)?,
+                None => None,
+            };
+            let Some(id) = resolved else {
+                tx.rollback().await.ok();
+                return ok_obj(json!({ "error": "List not found", "list_id": raw_id }));
+            };
+            id
+        }
+    };
     let row = sql_query!("SELECT name FROM lists WHERE id = $1 AND user_id = $2")
         .bind(list_id)
         .bind(user_id)
@@ -3818,10 +3836,28 @@ async fn tool_rename_list(state: &AppState, user_id: Uuid, args: &Value) -> Tool
 
 async fn tool_delete_list(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
     let raw_id = args.get("list_id").cloned().unwrap_or(Value::Null);
-    let Some(list_id) = safe_uuid(&raw_id) else {
-        return ok_obj(json!({ "error": "Invalid list_id format", "list_id": raw_id }));
-    };
     let mut tx = begin(state, user_id).await?;
+    let list_id = match safe_uuid(&raw_id) {
+        Some(id) => id,
+        None => {
+            let name = raw_id
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+                .or_else(|| arg_str(args, "list_name").map(str::to_string));
+            let resolved = match name {
+                Some(name) => resolve_list_id_by_name(&mut *tx, user_id, &name)
+                    .await
+                    .map_err(db_err)?,
+                None => None,
+            };
+            let Some(id) = resolved else {
+                tx.rollback().await.ok();
+                return ok_obj(json!({ "error": "List not found", "list_id": raw_id }));
+            };
+            id
+        }
+    };
     let row = sql_query!("SELECT name FROM lists WHERE id = $1 AND user_id = $2")
         .bind(list_id)
         .bind(user_id)

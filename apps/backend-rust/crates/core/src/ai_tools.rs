@@ -476,6 +476,13 @@ pub fn wants_bulk_reschedule(message: &str) -> bool {
 /// stay locked out of its family for the whole turn.
 pub fn tools_for_message(premium: bool, message: &str) -> Vec<Value> {
     let all = tools_for_user(premium);
+    // "yes delete it" / "remove it please" are confirmations of whatever the
+    // previous turn proposed: the family keyword (list, habit, watchlist) is
+    // absent, so send the full set or delete_list/delete_habit are unreachable
+    // and the model picks delete_task instead.
+    if is_delete_confirmation(message) {
+        return all;
+    }
     let wanted = tool_families(message);
     let bulk_reschedule = wants_bulk_reschedule(message);
     // No recognised family: send the stock set. It covers the plain task
@@ -948,6 +955,13 @@ mod tests {
             .into_iter()
             .filter(|n| !STOCK_TOOLS.contains(n) && ToolFamily::of(n).is_none())
             .collect();
+        // Confirmations of a previous delete/remove get the full tool set so
+        // the model can see delete_list, delete_habit and remove_watchlist_item.
+        let confirm_tools = tools_for_message(true, "yes delete it");
+        let confirm = names_of(&confirm_tools);
+        assert!(confirm.contains(&"delete_list"));
+        assert!(confirm.contains(&"delete_habit"));
+        assert!(confirm.contains(&"remove_watchlist_item"));
         let all_unknown = names_of(&tools_for_user(true))
             .into_iter()
             .filter(|n| !STOCK_TOOLS.contains(n) && ToolFamily::of(n).is_none())
