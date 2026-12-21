@@ -449,17 +449,17 @@
     "type": "function",
     "function": {
       "name": "list_tasks_by_date_range",
-      "description": "List all tasks in a date range with their priorities",
+      "description": "List all tasks in a date range with their priorities. Pass YYYY-MM-DD date_from and date_to. For \"this week\" use the THIS WEEK Monday-Sunday range from the system prompt; for \"next week\" use the NEXT WEEK Monday-Sunday range (never today's week). For one day pass the same date twice.",
       "parameters": {
         "type": "object",
         "properties": {
           "date_from": {
             "type": "string",
-            "description": "YYYY-MM-DD"
+            "description": "YYYY-MM-DD start date. For next week use NEXT WEEK start from system prompt."
           },
           "date_to": {
             "type": "string",
-            "description": "YYYY-MM-DD"
+            "description": "YYYY-MM-DD end date. For next week use NEXT WEEK end from system prompt."
           }
         },
         "required": [
@@ -1177,7 +1177,8 @@
         "type": "object",
         "properties": {
           "item_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Watchlist item UUID OR exact/partial title of the item to remove"
           }
         },
         "required": [
@@ -1241,7 +1242,8 @@
         "type": "object",
         "properties": {
           "habit_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Habit UUID OR exact/partial habit title"
           },
           "title": {
             "type": "string"
@@ -1276,7 +1278,8 @@
         "type": "object",
         "properties": {
           "habit_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Habit UUID OR exact/partial habit title"
           }
         },
         "required": [
@@ -1294,7 +1297,8 @@
         "type": "object",
         "properties": {
           "habit_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Habit UUID OR exact/partial habit title"
           }
         },
         "required": [
@@ -1312,7 +1316,8 @@
         "type": "object",
         "properties": {
           "habit_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Habit UUID OR exact/partial habit title"
           },
           "from": {
             "type": "string",

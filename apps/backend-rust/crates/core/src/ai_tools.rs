@@ -604,7 +604,7 @@ pub fn denies_capability(content: &str) -> bool {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
         Regex::new(
-            r"(?i)(?:i (?:currently )?(?:do not|don't) have (?:the )?(?:ability|capability|permission|access)|i(?:'m| am) not (?:able|capable|equipped|designed) to|i (?:cannot|can't) (?:do that|help with that|mark|update|change|move|delete|complete|create|add|schedule))",
+            r"(?i)(?:i (?:currently )?(?:do not|don't) have (?:the )?(?:ability|capability|permission|access|tools?|necessary tools|required tools|needed tools)|i(?:'m| am) not (?:able|capable|equipped|designed) to|i (?:cannot|can't) (?:do that|help with that|mark|update|change|move|delete|complete|create|add|schedule))",
         )
         .expect("valid capability denial regex")
     })
@@ -853,6 +853,9 @@ mod tests {
         assert!(is_destructive_tool("delete_task"));
         assert!(is_destructive_tool("remove_watchlist_item"));
         assert!(!is_destructive_tool("complete_task"));
+        assert!(denies_capability(
+            "I'm sorry, but I currently don't have the tools needed to assist with that."
+        ));
     }
 
     #[test]

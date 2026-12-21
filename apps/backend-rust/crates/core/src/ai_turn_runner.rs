@@ -432,6 +432,7 @@ async fn run_turn_inner(state: &AppState, job: &Arc<TurnJob>) -> Result<(), Runn
     let mut money_nudged = false;
     let mut tool_nudged = false;
     let mut current_model_index = 0usize;
+    let mut confirmation_blocked = false;
 
     for round in 0..MAX_TOOL_ROUNDS {
         if job.cancelled() {
@@ -599,6 +600,12 @@ async fn run_turn_inner(state: &AppState, job: &Arc<TurnJob>) -> Result<(), Runn
                     .to_string()
             })
             .collect();
+        if contents
+            .iter()
+            .any(|c| c.contains("\"confirmation_required\": true"))
+        {
+            confirmation_blocked = true;
+        }
         messages.extend(tool_results.iter().cloned());
         job.send(TurnEvent::ToolResults(contents.clone()));
         job.add_applied(extract_applied_actions(&tool_results));
@@ -636,9 +643,19 @@ async fn run_turn_inner(state: &AppState, job: &Arc<TurnJob>) -> Result<(), Runn
 
     // 5. Final answer: stream it for real.
     let force_honest = unmet_action(&content, &job.user_message, action_succeeded);
+    let delete_confirmation_turn = ai_tools::needs_delete_confirmation(&job.user_message);
+    let needs_confirm_prompt = confirmation_blocked || delete_confirmation_turn;
+    let synth_confirm = needs_confirm_prompt
+        && !ai_tools::is_confirmation_question(&content)
+        && (confirmation_blocked || force_honest || content.trim().is_empty());
     let mut streamed = String::new();
 
-    if force_honest {
+    if synth_confirm {
+        streamed = "Please confirm: should I go ahead? Reply yes to confirm.".to_string();
+        for chunk in ai_text::chunk_text(&streamed, CHUNK_SIZE) {
+            job.send(TurnEvent::Token(chunk));
+        }
+    } else if force_honest {
         streamed = "I could not make that change, so nothing was saved. \
 Tell me the exact item and what you want changed and I will do it."
             .to_string();
@@ -1549,6 +1566,11 @@ mod tests {
         assert!(unmet_action(
             "I've created the task for you.",
             "create a task called Buy milk",
+            false
+        ));
+        assert!(unmet_action(
+            "I currently don't have the tools needed to do that.",
+            "mark pick dates done",
             false
         ));
     }

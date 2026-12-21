@@ -121,6 +121,11 @@ fn weekday_target_date(message: &str) -> Option<NaiveDate> {
     }
     let target = target?;
     let today = Utc::now().date_naive();
+    let this_monday = today - Duration::days(weekday_index(today.weekday()) as i64);
+    if lower.contains("next week") {
+        let next_monday = this_monday + Duration::days(7);
+        return Some(next_monday + Duration::days(target as i64));
+    }
     let ahead = (target + 7 - weekday_index(today.weekday())) % 7;
     Some(today + Duration::days(ahead as i64))
 }
@@ -192,12 +197,70 @@ fn sanitize_bulk_reschedule_args(obj: &mut Map<String, Value>, message: &str) {
     }
 }
 
+fn week_range_for_message(message: &str) -> Option<(NaiveDate, NaiveDate)> {
+    let lower = message.to_lowercase();
+    let next = regex::Regex::new(r"(?i)\bnext\s+week\b").ok()?;
+    let this = regex::Regex::new(r"(?i)\bthis\s+week\b").ok()?;
+    let is_next = next.is_match(&lower);
+    if !is_next && !this.is_match(&lower) {
+        return None;
+    }
+    let explicit = regex::Regex::new(
+        r"\b\d{4}-\d{2}-\d{2}\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b",
+    )
+    .ok()?;
+    if explicit.is_match(&lower) {
+        return None;
+    }
+    let today = Utc::now().date_naive();
+    let this_monday = today - Duration::days(weekday_index(today.weekday()) as i64);
+    let start = if is_next {
+        this_monday + Duration::days(7)
+    } else {
+        this_monday
+    };
+    let end = start + Duration::days(6);
+    // "next week Monday/Friday" means that one day in the target week.
+    let weekday_re = regex::Regex::new(
+        r"(?i)\b(?:mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b",
+    )
+    .ok()?;
+    let mut names = Vec::new();
+    for m in weekday_re.find_iter(&lower) {
+        if let Some(idx) = weekday_from_token(m.as_str()) {
+            if !names.contains(&idx) {
+                names.push(idx);
+            }
+        }
+    }
+    if names.len() == 1 {
+        let day = start + Duration::days(names[0] as i64);
+        return Some((day, day));
+    }
+    if names.len() > 1 {
+        return None;
+    }
+    Some((start, end))
+}
+
 fn normalize_tool_args_for_message(tool: &str, args: &mut Value, message: &str) {
     let Some(obj) = args.as_object_mut() else {
         return;
     };
     if tool == "reschedule_matching_tasks" {
         sanitize_bulk_reschedule_args(obj, message);
+    }
+    if tool == "list_tasks_by_date_range" {
+        if let Some((from, to)) = week_range_for_message(message) {
+            obj.insert(
+                "date_from".to_string(),
+                Value::String(from.format("%Y-%m-%d").to_string()),
+            );
+            obj.insert(
+                "date_to".to_string(),
+                Value::String(to.format("%Y-%m-%d").to_string()),
+            );
+        }
     }
     let Some(target) = weekday_target_date(message) else {
         return;
@@ -3870,10 +3933,62 @@ async fn tool_add_watchlist_item(state: &AppState, user_id: Uuid, args: &Value) 
     }
 }
 
+async fn resolve_watchlist_item_id(
+    state: &AppState,
+    user_id: Uuid,
+    args: &Value,
+) -> Result<Option<Uuid>, ApiError> {
+    let raw = arg_str(args, "item_id")
+        .or_else(|| arg_str(args, "title"))
+        .or_else(|| arg_str(args, "name"))
+        .unwrap_or("")
+        .trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let parsed_uuid = Uuid::parse_str(raw).ok();
+    let arr = watchlist::svc_list_watchlist(state, user_id, None).await?;
+    let items = arr.as_array().cloned().unwrap_or_default();
+    let mut exact: Option<Uuid> = None;
+    let mut contains: Option<Uuid> = None;
+    for item in &items {
+        let Some(id) = item
+            .get("id")
+            .and_then(|v| v.as_str())
+            .and_then(|s| Uuid::parse_str(s).ok())
+        else {
+            continue;
+        };
+        if parsed_uuid == Some(id) {
+            return Ok(Some(id));
+        }
+        let title = item.get("title").and_then(|v| v.as_str()).unwrap_or("");
+        if title.eq_ignore_ascii_case(raw) {
+            exact = Some(id);
+        } else if contains.is_none()
+            && !raw.is_empty()
+            && title.to_lowercase().contains(&raw.to_lowercase())
+        {
+            contains = Some(id);
+        }
+    }
+    if let Some(id) = exact.or(contains) {
+        return Ok(Some(id));
+    }
+    // A weak model sometimes invents a UUID for "remove it" when the user has
+    // exactly one watchlist item. Removing that sole item matches the intent.
+    if parsed_uuid.is_some() && items.len() == 1 {
+        return Ok(items[0]
+            .get("id")
+            .and_then(|v| v.as_str())
+            .and_then(|s| Uuid::parse_str(s).ok()));
+    }
+    Ok(parsed_uuid)
+}
+
 async fn tool_update_watchlist_item(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
-    let raw = arg_str(args, "item_id").unwrap_or("");
-    let Ok(item_id) = Uuid::parse_str(raw) else {
-        return watchlist_tool_error("update_watchlist_item", "Invalid item_id format");
+    let Some(item_id) = resolve_watchlist_item_id(state, user_id, args).await? else {
+        return watchlist_tool_error("update_watchlist_item", "Watchlist item not found");
     };
     let mut body = Map::new();
     for key in ["status", "rating", "notes", "watched_at"] {
@@ -3894,9 +4009,8 @@ async fn tool_update_watchlist_item(state: &AppState, user_id: Uuid, args: &Valu
 }
 
 async fn tool_remove_watchlist_item(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
-    let raw = arg_str(args, "item_id").unwrap_or("");
-    let Ok(item_id) = Uuid::parse_str(raw) else {
-        return watchlist_tool_error("remove_watchlist_item", "Invalid item_id format");
+    let Some(item_id) = resolve_watchlist_item_id(state, user_id, args).await? else {
+        return watchlist_tool_error("remove_watchlist_item", "Watchlist item not found");
     };
     match watchlist::svc_remove_watchlist_item(state, user_id, item_id).await {
         Ok(()) => ok_obj(json!({ "deleted": true, "item_id": item_id.to_string() })),
@@ -3947,10 +4061,60 @@ async fn tool_create_habit(state: &AppState, user_id: Uuid, args: &Value) -> Too
     ok_obj(json!({ "created": true, "habit": habit }))
 }
 
+async fn resolve_habit_id(
+    state: &AppState,
+    user_id: Uuid,
+    args: &Value,
+) -> Result<Option<Uuid>, ApiError> {
+    let raw = arg_str(args, "habit_id")
+        .or_else(|| arg_str(args, "name"))
+        .or_else(|| arg_str(args, "title"))
+        .unwrap_or("")
+        .trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let parsed_uuid = Uuid::parse_str(raw).ok();
+    let arr = habits::svc_list_habits(state, user_id).await?;
+    let items = arr.as_array().cloned().unwrap_or_default();
+    let mut exact: Option<Uuid> = None;
+    let mut contains: Option<Uuid> = None;
+    for item in &items {
+        let Some(id) = item
+            .get("id")
+            .and_then(|v| v.as_str())
+            .and_then(|s| Uuid::parse_str(s).ok())
+        else {
+            continue;
+        };
+        if parsed_uuid == Some(id) {
+            return Ok(Some(id));
+        }
+        let title = item.get("title").and_then(|v| v.as_str()).unwrap_or("");
+        if title.eq_ignore_ascii_case(raw) {
+            exact = Some(id);
+        } else if contains.is_none()
+            && !raw.is_empty()
+            && title.to_lowercase().contains(&raw.to_lowercase())
+        {
+            contains = Some(id);
+        }
+    }
+    if let Some(id) = exact.or(contains) {
+        return Ok(Some(id));
+    }
+    if parsed_uuid.is_some() && items.len() == 1 {
+        return Ok(items[0]
+            .get("id")
+            .and_then(|v| v.as_str())
+            .and_then(|s| Uuid::parse_str(s).ok()));
+    }
+    Ok(parsed_uuid)
+}
+
 async fn tool_update_habit(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
-    let raw = arg_str(args, "habit_id").unwrap_or("");
-    let Ok(habit_id) = Uuid::parse_str(raw) else {
-        return habit_tool_error("update_habit", "Invalid habit_id format");
+    let Some(habit_id) = resolve_habit_id(state, user_id, args).await? else {
+        return habit_tool_error("update_habit", "Habit not found");
     };
     if let Some(title) = arg_str(args, "title") {
         let title = title.trim();
@@ -3982,9 +4146,8 @@ async fn tool_update_habit(state: &AppState, user_id: Uuid, args: &Value) -> Too
 }
 
 async fn tool_delete_habit(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
-    let raw = arg_str(args, "habit_id").unwrap_or("");
-    let Ok(habit_id) = Uuid::parse_str(raw) else {
-        return habit_tool_error("delete_habit", "Invalid habit_id format");
+    let Some(habit_id) = resolve_habit_id(state, user_id, args).await? else {
+        return habit_tool_error("delete_habit", "Habit not found");
     };
     match habits::svc_delete_habit(state, user_id, habit_id).await {
         Ok(()) => ok_obj(json!({ "deleted": true, "habit_id": habit_id.to_string() })),
@@ -3994,9 +4157,8 @@ async fn tool_delete_habit(state: &AppState, user_id: Uuid, args: &Value) -> Too
 }
 
 async fn tool_toggle_habit_log(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
-    let raw = arg_str(args, "habit_id").unwrap_or("");
-    let Ok(habit_id) = Uuid::parse_str(raw) else {
-        return habit_tool_error("toggle_habit_log", "Invalid habit_id format");
+    let Some(habit_id) = resolve_habit_id(state, user_id, args).await? else {
+        return habit_tool_error("toggle_habit_log", "Habit not found");
     };
     match habits::svc_toggle_habit_log(state, user_id, habit_id).await {
         Ok(value) => ok1(obj_str(&value)),
@@ -4006,9 +4168,8 @@ async fn tool_toggle_habit_log(state: &AppState, user_id: Uuid, args: &Value) ->
 }
 
 async fn tool_get_habit_logs(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
-    let raw = arg_str(args, "habit_id").unwrap_or("");
-    let Ok(habit_id) = Uuid::parse_str(raw) else {
-        return habit_tool_error("get_habit_logs", "Invalid habit_id format");
+    let Some(habit_id) = resolve_habit_id(state, user_id, args).await? else {
+        return habit_tool_error("get_habit_logs", "Habit not found");
     };
     let from = parse_date_arg(arg_str(args, "from"));
     let to = parse_date_arg(arg_str(args, "to"));
@@ -4906,6 +5067,27 @@ mod tests {
         // Two weekdays or an explicit date are left alone.
         assert!(weekday_target_date("move from friday to monday").is_none());
         assert!(weekday_target_date("move to friday the 25th").is_none());
+        // "next week" resolves to that weekday in next week's Monday-Sunday
+        // range, and list_tasks_by_date_range gets the exact week range.
+        let today = Utc::now().date_naive();
+        let this_monday = today - Duration::days(weekday_index(today.weekday()) as i64);
+        let (from, to) = week_range_for_message("whats on my calendar next week?").unwrap();
+        assert_eq!(from, this_monday + Duration::days(7));
+        assert_eq!(to, this_monday + Duration::days(13));
+        let mut args = json!({ "date_from": "2026-12-21", "date_to": "2026-12-27" });
+        normalize_tool_args_for_message(
+            "list_tasks_by_date_range",
+            &mut args,
+            "whats on my calendar next week?",
+        );
+        assert_eq!(
+            args["date_from"],
+            Value::String(from.format("%Y-%m-%d").to_string())
+        );
+        assert_eq!(
+            args["date_to"],
+            Value::String(to.format("%Y-%m-%d").to_string())
+        );
     }
 
     #[test]
