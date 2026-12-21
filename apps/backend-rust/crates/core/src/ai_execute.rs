@@ -337,7 +337,7 @@ pub(crate) async fn execute_tool_calls_outcome_for_message(
         user_id,
         tool_calls,
         crate::ai_tools::wants_bulk_reschedule(user_message),
-        crate::ai_tools::needs_delete_confirmation(user_message),
+        crate::ai_tools::blocks_destructive_tools(user_message),
         Some(user_message),
     )
     .await

@@ -396,6 +396,26 @@ pub fn needs_delete_confirmation(message: &str) -> bool {
     is_delete_request(message) && !is_delete_confirmation(message)
 }
 
+/// True when the user is backing out of a delete/removal ("no", "cancel that",
+/// "don't delete it", "never mind"). Destructive tools must stay blocked even
+/// though the message does not itself look like a delete request.
+pub fn is_delete_cancellation(message: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)^\s*(?:no|nope|nah|cancel(?:\s+that)?|stop|don'?t(?:\s+do\s+that)?|do\s+not(?:\s+do\s+that)?|never\s*mind|forget\s+it|leave\s+it)\b",
+        )
+        .expect("valid delete cancellation regex")
+    });
+    re.is_match(message)
+}
+
+/// Whether destructive tools should be refused for this turn: on an
+/// unconfirmed request or on a cancellation/refusal of a pending action.
+pub fn blocks_destructive_tools(message: &str) -> bool {
+    needs_delete_confirmation(message) || is_delete_cancellation(message)
+}
+
 /// True when the message asks to add several watchlist items (a list, "and",
 /// a comma or a number), so the single-add guard should let all of them pass.
 pub fn allows_multiple_watchlist_adds(message: &str) -> bool {
@@ -876,6 +896,13 @@ mod tests {
         assert!(!needs_delete_confirmation("delete them"));
         assert!(!needs_delete_confirmation("remove it please"));
         assert!(!is_delete_confirmation("ok delete all tasks in reading"));
+        assert!(is_delete_cancellation("no cancel that"));
+        assert!(is_delete_cancellation("never mind"));
+        assert!(is_delete_cancellation("don't delete it"));
+        assert!(blocks_destructive_tools("no cancel that"));
+        assert!(blocks_destructive_tools("delete all tasks in Reading"));
+        assert!(!blocks_destructive_tools("yes delete it"));
+        assert!(!is_delete_cancellation("create a task"));
         assert!(!needs_delete_confirmation(
             "what happens when I delete a task?"
         ));
