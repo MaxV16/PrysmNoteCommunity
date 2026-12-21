@@ -344,6 +344,54 @@ fn tool_name_of(tool: &Value) -> &str {
         .unwrap_or("")
 }
 
+/// Tools whose effect is destructive and must wait for an explicit user
+/// confirmation in a later turn.
+pub fn is_destructive_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "delete_task"
+            | "batch_delete_tasks"
+            | "delete_matching_tasks"
+            | "delete_subtask"
+            | "delete_list"
+            | "remove_watchlist_item"
+            | "delete_habit"
+    )
+}
+
+/// True when the message asks to delete/remove something (not a question about
+/// how deletion works).
+pub fn is_delete_request(message: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)\b(?:delete|deleting|remove|removing|trash|trashing|erase|wipe|clear\s+(?:all|the|my)|empty\s+(?:the\s+)?trash)\b",
+        )
+        .expect("valid delete request regex")
+    });
+    re.is_match(message) && !question_only_start().is_match(message.trim())
+}
+
+/// True when the user is confirming a pending action ("yes", "confirm",
+/// "go ahead", "delete it", "do it").
+pub fn is_delete_confirmation(message: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)^\s*(?:yes|yeah|yep|yup|y|sure|ok(?:ay)?|confirm(?:ed)?|go ahead|do it|please do|delete (?:it|them|all|that)|remove (?:it|them|all|that)|trash (?:it|them|all|that)|i(?:'m| am) sure)\b|\b(?:yes|confirm(?:ed)?|go ahead|i(?:'m| am) sure)\b",
+        )
+        .expect("valid delete confirmation regex")
+    });
+    re.is_match(message)
+}
+
+/// True when the current message is an initial delete request that has not
+/// been confirmed yet. Used to block destructive tools server-side so a weak
+/// model cannot delete on the first ask against the prompt's confirmation rule.
+pub fn needs_delete_confirmation(message: &str) -> bool {
+    is_delete_request(message) && !is_delete_confirmation(message)
+}
+
 /// True when a message asks to move a scoped set of tasks (all/not-done tasks
 /// in a list, a date range, a keyword sweep, "all of them") rather than one
 /// named task. Such turns must not offer the single-task `reschedule_task`:
@@ -609,6 +657,12 @@ pub fn needs_tool_retry(content: &str, user_message: &str) -> bool {
     if content.is_empty() {
         return true;
     }
+    // A confirmation question ("Should I delete it?") is the desired reply on
+    // an unconfirmed destructive request; nudging would force an immediate
+    // delete instead of waiting for the user's yes.
+    if needs_delete_confirmation(user_message) && is_confirmation_question(content) {
+        return false;
+    }
     if refusal_patterns().is_match(content) {
         return true;
     }
@@ -763,6 +817,29 @@ mod tests {
                 "single tool missing for {message}"
             );
         }
+    }
+
+    #[test]
+    fn delete_requests_are_blocked_until_confirmed() {
+        assert!(needs_delete_confirmation("delete the task Delete target"));
+        assert!(needs_delete_confirmation(
+            "remove The Matrix from my watchlist"
+        ));
+        assert!(!needs_delete_confirmation("yes delete it"));
+        assert!(!needs_delete_confirmation("yes im sure delete it"));
+        assert!(!needs_delete_confirmation("confirm, go ahead"));
+        assert!(!needs_delete_confirmation(
+            "what happens when I delete a task?"
+        ));
+        // A confirmation question after the blocked delete must not be nudged
+        // into deleting immediately.
+        assert!(!needs_tool_retry(
+            "Should I delete Delete target?",
+            "delete the task Delete target"
+        ));
+        assert!(is_destructive_tool("delete_task"));
+        assert!(is_destructive_tool("remove_watchlist_item"));
+        assert!(!is_destructive_tool("complete_task"));
     }
 
     #[test]

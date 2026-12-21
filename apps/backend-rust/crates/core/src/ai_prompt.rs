@@ -175,9 +175,23 @@ pub fn build_messages(
             label
         ));
     }
+    // Explicit THIS WEEK / NEXT WEEK ranges. A bare weekday table made the
+    // model read "next week" as today's week and list the wrong dates.
+    let weekday_offset = today_date.weekday().num_days_from_monday() as i64;
+    let this_week_start = today_date - crate::compat::Duration::days(weekday_offset);
+    let this_week_end = this_week_start + crate::compat::Duration::days(6);
+    let next_week_start = this_week_start + crate::compat::Duration::days(7);
+    let next_week_end = next_week_start + crate::compat::Duration::days(6);
+    calendar.push_str(&format!(
+        "\nTHIS WEEK (Monday to Sunday): {} to {}.\nNEXT WEEK (Monday to Sunday): {} to {}.",
+        this_week_start.format("%Y-%m-%d"),
+        this_week_end.format("%Y-%m-%d"),
+        next_week_start.format("%Y-%m-%d"),
+        next_week_end.format("%Y-%m-%d"),
+    ));
     calendar.push_str(
         "\nResolve weekdays from this table. If the user says \"Friday\" and today is Monday, Friday is the FIRST upcoming Friday in the table, never a Saturday.\n\
-         DATE RULE: copy the exact date string from the table above for any relative day and pass it to the tool as YYYY-MM-DD. Never compute a weekday yourself and never pass the word \"friday\" as a date.\n\
+         DATE RULE: copy the exact date string from the table above for any relative day and pass it to the tool as YYYY-MM-DD. Never compute a weekday yourself and never pass the word \"friday\" as a date. For \"this week\" use the THIS WEEK range above and for \"next week\" use the NEXT WEEK range above; never substitute today's week for next week.\n\
          TASK RESOLUTION RULE: titles are matched case-insensitively and people type in lower case. When several tasks share a name and the user means ONE task, act on EXACTLY ONE: the most recent one unless the user names a date, list or other task detail that picks a different one. Call search_tasks only to choose between them, never mutate every namesake for a single-task request. This does NOT apply when the request itself is scoped to many tasks (\"all not done tasks in Wishlist\", \"everything on Monday\", \"all work tasks\"): then call reschedule_matching_tasks / delete_matching_tasks once with the scope instead of refusing or looping. \"not done\"/\"open\" is a status filter: for search_tasks pass open_only=true and NEVER put those words in query.\n\
          TRUTHFULNESS RULE: the tool result is the only evidence of a change. If the result names a different title, date or count than the user meant, say what actually changed instead of claiming the original request succeeded.\n\
          ACTION RULE: \"push/move/reschedule/snooze/bump <task> to <day>\" is an edit, not a question. Call reschedule_task right away with the date from the table above for one task, or reschedule_matching_tasks when the request names a scope of several tasks (a list, a date range, all not-done tasks). Do not answer it with a search of that day, and do not ask which task when only one matches the title. If the tool replies skipped or duplicate_title, say which single task changed.\n\
@@ -349,6 +363,8 @@ mod tests {
         let messages = build_messages(&[], "push dentist to friday", None, None, None, false);
         let system = messages[0]["content"].as_str().unwrap();
         assert!(system.contains("NEXT 14 DAYS"));
+        assert!(system.contains("THIS WEEK (Monday to Sunday):"));
+        assert!(system.contains("NEXT WEEK (Monday to Sunday):"));
         let today = crate::compat::Utc::now().date_naive();
         assert!(system.contains(&today.format("%Y-%m-%d").to_string()));
         // Three consecutive days must be listed with their weekday names.

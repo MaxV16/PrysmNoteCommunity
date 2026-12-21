@@ -94,7 +94,7 @@ pub(crate) async fn execute_tool_calls_outcome(
     user_id: Uuid,
     tool_calls: &[Value],
 ) -> (Vec<Value>, bool) {
-    execute_tool_calls_outcome_guarded(state, user_id, tool_calls, false).await
+    execute_tool_calls_outcome_guarded(state, user_id, tool_calls, false, false).await
 }
 
 /// Message-aware variant: when the user message is a scoped bulk reschedule,
@@ -112,6 +112,7 @@ pub(crate) async fn execute_tool_calls_outcome_for_message(
         user_id,
         tool_calls,
         crate::ai_tools::wants_bulk_reschedule(user_message),
+        crate::ai_tools::needs_delete_confirmation(user_message),
     )
     .await
 }
@@ -121,6 +122,7 @@ async fn execute_tool_calls_outcome_guarded(
     user_id: Uuid,
     tool_calls: &[Value],
     block_single_reschedule: bool,
+    block_unconfirmed_delete: bool,
 ) -> (Vec<Value>, bool) {
     let truncated = tool_calls.len() > MAX_TOOL_CALLS_PER_ROUND;
     let calls = if truncated {
@@ -181,6 +183,17 @@ async fn execute_tool_calls_outcome_guarded(
                     "error": "This is a scoped multi-task move, not a single task. Do not call reschedule_task. Call reschedule_matching_tasks ONCE with the scope filters (list_name, date_from/date_to, query, or undated=true) and new_start_date (plus new_due_date only if different). It moves only open tasks by default and returns rescheduled_count and titles.",
                     "use_tool": "reschedule_matching_tasks",
                     "retryable": true,
+                }))),
+            ));
+            continue;
+        }
+        if block_unconfirmed_delete && crate::ai_tools::is_destructive_tool(name) {
+            results.push(tool_message(
+                call_id,
+                Value::String(obj_str(&json!({
+                    "error": "Deletion requires explicit user confirmation in a later turn. Do NOT delete anything yet. Reply listing the exact item title(s) you would delete and ask the user to confirm (for example: 'Should I delete ...?'). Only call the delete tool after the user replies yes/confirm.",
+                    "confirmation_required": true,
+                    "retryable": false,
                 }))),
             ));
             continue;
@@ -777,6 +790,20 @@ fn compact_list_name(name: &str) -> String {
         .collect()
 }
 
+/// Lowercase a list name and drop filler a model tends to add: leading "the"
+/// and a trailing generic "list" ("the reading list" -> "reading"). Keeps the
+/// caller's own words so exact/compact/substring precedence still works.
+fn list_name_core(name: &str) -> String {
+    let mut s = name.trim().to_lowercase();
+    if let Some(rest) = s.strip_prefix("the ") {
+        s = rest.trim().to_string();
+    }
+    if let Some(rest) = s.strip_suffix(" list") {
+        s = rest.trim().to_string();
+    }
+    s
+}
+
 async fn resolve_list_id_by_name(
     conn: &mut PgConnection,
     user_id: Uuid,
@@ -786,12 +813,16 @@ async fn resolve_list_id_by_name(
     if needle.is_empty() {
         return Ok(None);
     }
+    let core_needle = list_name_core(&needle);
     let compact_needle = compact_list_name(&needle);
+    let compact_core_needle = compact_list_name(&core_needle);
     let rows = sql_query!("SELECT id, name FROM lists WHERE user_id = $1")
         .bind(user_id)
         .fetch_all(&mut *conn)
         .await?;
+    let mut core_match: Option<Uuid> = None;
     let mut compact_match: Option<Uuid> = None;
+    let mut compact_core_match: Option<Uuid> = None;
     let mut substring: Option<Uuid> = None;
     for row in &rows {
         let id: Uuid = row.try_get("id")?;
@@ -800,15 +831,32 @@ async fn resolve_list_id_by_name(
         if normalized == needle {
             return Ok(Some(id));
         }
+        let core = list_name_core(&normalized);
+        if !core_needle.is_empty() && core == core_needle && core_match.is_none() {
+            core_match = Some(id);
+        }
         let compact = compact_list_name(&normalized);
         if !compact_needle.is_empty() && compact == compact_needle && compact_match.is_none() {
             compact_match = Some(id);
         }
-        if substring.is_none() && normalized.contains(&needle) {
+        let compact_core = compact_list_name(&core);
+        if !compact_core_needle.is_empty()
+            && compact_core == compact_core_needle
+            && compact_core_match.is_none()
+        {
+            compact_core_match = Some(id);
+        }
+        if substring.is_none()
+            && (!core_needle.is_empty() && core.contains(&core_needle)
+                || normalized.contains(&needle))
+        {
             substring = Some(id);
         }
     }
-    Ok(compact_match.or(substring))
+    Ok(core_match
+        .or(compact_match)
+        .or(compact_core_match)
+        .or(substring))
 }
 
 /// Push the shared search scope filters onto a query builder.
@@ -4569,6 +4617,32 @@ mod tests {
             .contains("reschedule_matching_tasks"));
     }
 
+    #[tokio::test]
+    async fn unconfirmed_delete_is_blocked_before_touching_the_database() {
+        let state = AppState::lazy(crate::config::tests::sample("test"));
+        let calls = vec![json!({
+            "id": "d1",
+            "function": {
+                "name": "delete_task",
+                "arguments": "{\"task_id\":\"11111111-1111-1111-1111-111111111111\"}"
+            },
+        })];
+        let (results, committed) = execute_tool_calls_outcome_for_message(
+            &state,
+            Uuid::new_v4(),
+            &calls,
+            "delete the task Delete target",
+        )
+        .await;
+        assert!(!committed, "blocked delete must not count as a mutation");
+        let payload = first_content(&results);
+        assert_eq!(payload["confirmation_required"], true);
+        assert!(payload["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("confirmation"));
+    }
+
     #[test]
     fn payload_is_error_only_for_error_objects() {
         assert!(payload_is_error("{\"error\":\"Task not found\"}"));
@@ -4945,6 +5019,8 @@ mod tests {
         assert_eq!(compact_list_name("Wish list"), "wishlist");
         assert_eq!(compact_list_name("Wishlist!"), "wishlist");
         assert_eq!(compact_list_name("  Grocery-List "), "grocerylist");
+        assert_eq!(list_name_core("the reading list"), "reading");
+        assert_eq!(list_name_core("Reading"), "reading");
     }
 
     #[tokio::test]

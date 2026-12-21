@@ -318,7 +318,7 @@
     "type": "function",
     "function": {
       "name": "suggest_subtasks",
-      "description": "Get AI-generated subtask suggestions for a task",
+      "description": "Get AI-generated subtask suggestions for a task id (UUID from search_tasks). Use only when the user asks for ideas/steps and does not give them; to actually add steps call create_subtask.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -675,7 +675,7 @@
     "type": "function",
     "function": {
       "name": "create_subtask",
-      "description": "Create a subtask (child task) under a parent task",
+      "description": "Create ONE subtask (child task) under a parent task. parent_task_id MUST be the parent UUID from search_tasks or get_subtasks, not the title. To break a task into steps, call search_tasks first, then call create_subtask once per step in the same turn.",
       "parameters": {
         "type": "object",
         "properties": {
