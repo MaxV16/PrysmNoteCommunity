@@ -438,13 +438,43 @@ pub fn simple_completion_title(message: &str) -> Option<String> {
     let patterns = [
         r"(?i)^(?:please\s+)?(?:mark|set|check(?:\s+off)?)\s+(?:the\s+)?(?:sub-?task\s+|task\s+)?(.+?)\s+(?:as\s+)?(?:done|complete|completed|finished|dun)[.!]*$",
         r"(?i)^(?:please\s+)?(?:complete|finish)\s+(?:the\s+)?(?:sub-?task\s+|task\s+)?(.+?)[.!]*$",
+        r"(?i)^(?:i\s+)?(?:already|alredy|just)?\s*(?:took|did|finished|completed|ate|drank)?\s*(?:my\s+|the\s+)?(.+?)(?:,|\s+)(?:and\s+)?(?:mark|set|check)\s+it\s+(?:as\s+)?(?:done|dun|complete|completed|finished)[.!]*$",
     ];
     for pattern in patterns {
         let re = Regex::new(pattern).ok()?;
         if let Some(caps) = re.captures(trimmed) {
-            let title = caps.get(1)?.as_str().trim().trim_matches('"').trim();
+            let title = caps
+                .get(1)?
+                .as_str()
+                .trim()
+                .trim_matches('"')
+                .trim_end_matches([',', ';', ':', '.'])
+                .trim();
             if !title.is_empty() && title.chars().count() <= 200 {
                 return Some(title.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Extract `(task title, tag name)` from a simple imperative tag request so the
+/// runner can still add a tag when the hosted model stops after list_tags.
+pub fn simple_tag_request(message: &str) -> Option<(String, String)> {
+    let trimmed = message.trim();
+    let patterns = [
+        r"(?i)^(?:please\s+)?(?:put|move)\s+(.+?)\s+in(?:to)?\s+(?:the\s+)?(?:.+?)\s+list\s+and\s+(?:tag|label)\s+(?:it|the\s+task|this|that)?\s*(?:with|as)?\s+([a-z0-9][\w -]{0,40})$",
+        r"(?i)^(?:please\s+)?(?:tag|label)\s+(.+?)\s+(?:as|with)\s+([a-z0-9][\w -]{0,40})$",
+        r"(?i)^(?:please\s+)?add\s+(?:the\s+)?tag\s+([a-z0-9][\w -]{0,40})\s+to\s+(.+?)[.!]*$",
+    ];
+    for (idx, pattern) in patterns.iter().enumerate() {
+        let re = Regex::new(pattern).ok()?;
+        if let Some(caps) = re.captures(trimmed) {
+            let (task_raw, tag_idx) = if idx == 2 { (2, 1) } else { (1, 2) };
+            let task = caps.get(task_raw)?.as_str().trim().trim_matches('"').trim();
+            let tag = caps.get(tag_idx)?.as_str().trim().trim_matches('"').trim();
+            if !task.is_empty() && !tag.is_empty() {
+                return Some((task.to_string(), tag.to_string()));
             }
         }
     }
@@ -598,7 +628,7 @@ fn mutation_intent_patterns() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
         Regex::new(
-            r"(?i)\b(?:delet(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|creat(?:e|es|ed|ing)|schedul(?:e|es|ed|ing)|updat(?:e|es|ed|ing)|edit(?:s|ed|ing)?|complet(?:e|es|ed|ing)|reschedul(?:e|es|ed|ing)|renam(?:e|es|ed|ing)|duplicat(?:e|es|ed|ing)|cancel(?:s|led|ing)?|chang(?:e|es|ed|ing)|mark(?:s|ed|ing)?|finish(?:es|ed|ing)?|mov(?:e|es|ed|ing)|add(?:s|ed|ing)?|split(?:s|ting)?|merg(?:e|es|ed|ing)|post(?:s|ed|ing)?|send(?:s|ing)?|sent|shar(?:e|es|ed|ing)|dm|dms|messag(?:e|es|ed|ing)|invit(?:e|es|ed|ing)|react(?:s|ed|ing)?|comment(?:s|ed|ing)?|triag(?:e|es|ed|ing)|archiv(?:e|es|ed|ing)|restor(?:e|es|ed|ing)|pay(?:s|ed|ing)?|record(?:s|ed|ing)?|payment(?:s)?)\b",
+            r"(?i)\b(?:delet(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|creat(?:e|es|ed|ing)|schedul(?:e|es|ed|ing)|updat(?:e|es|ed|ing)|edit(?:s|ed|ing)?|complet(?:e|es|ed|ing)|reschedul(?:e|es|ed|ing)|renam(?:e|es|ed|ing)|duplicat(?:e|es|ed|ing)|cancel(?:s|led|ing)?|chang(?:e|es|ed|ing)|mark(?:s|ed|ing)?|finish(?:es|ed|ing)?|mov(?:e|es|ed|ing)|add(?:s|ed|ing)?|split(?:s|ting)?|merg(?:e|es|ed|ing)|post(?:s|ed|ing)?|send(?:s|ing)?|sent|shar(?:e|es|ed|ing)|dm|dms|messag(?:e|es|ed|ing)|invit(?:e|es|ed|ing)|react(?:s|ed|ing)?|comment(?:s|ed|ing)?|triag(?:e|es|ed|ing)|archiv(?:e|es|ed|ing)|restor(?:e|es|ed|ing)|pay(?:s|ed|ing)?|record(?:s|ed|ing)?|payment(?:s)?|tag(?:s|ged|ging)?|label(?:s|led|ling)?|categor(?:y|ies|ize|ized|ising|izing)?|put)\b",
         )
         .expect("valid mutation-intent regex")
     })
@@ -936,6 +966,18 @@ mod tests {
         assert_eq!(
             simple_completion_title("mark buy milk as done").as_deref(),
             Some("buy milk")
+        );
+        assert_eq!(
+            simple_completion_title("i alredy took my vitamns, mark it dun").as_deref(),
+            Some("vitamns")
+        );
+        assert_eq!(
+            simple_tag_request("put Rename me in the Work list and tag it groceries"),
+            Some(("Rename me".to_string(), "groceries".to_string()))
+        );
+        assert_eq!(
+            simple_tag_request("tag Buy milk as urgent"),
+            Some(("Buy milk".to_string(), "urgent".to_string()))
         );
         assert!(simple_completion_title("what is due this week?").is_none());
         assert!(allows_multiple_watchlist_adds(

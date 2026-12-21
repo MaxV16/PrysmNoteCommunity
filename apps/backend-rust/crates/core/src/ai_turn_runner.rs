@@ -433,6 +433,7 @@ async fn run_turn_inner(state: &AppState, job: &Arc<TurnJob>) -> Result<(), Runn
     let mut tool_nudged = false;
     let mut current_model_index = 0usize;
     let mut confirmation_blocked = false;
+    let mut tag_tool_called = false;
 
     for round in 0..MAX_TOOL_ROUNDS {
         if job.cancelled() {
@@ -580,6 +581,14 @@ async fn run_turn_inner(state: &AppState, job: &Arc<TurnJob>) -> Result<(), Runn
         job.send(TurnEvent::ToolStart(Value::Array(start_info)));
 
         let call_list = calls.as_array().cloned().unwrap_or_default();
+        if call_list.iter().any(|tc| {
+            tc.get("function")
+                .and_then(|f| f.get("name"))
+                .and_then(|n| n.as_str())
+                == Some("add_tag_to_task")
+        }) {
+            tag_tool_called = true;
+        }
         let (tool_results, round_action_succeeded) =
             ai_execute::execute_tool_calls_outcome_for_message(
                 state,
@@ -670,6 +679,57 @@ async fn run_turn_inner(state: &AppState, job: &Arc<TurnJob>) -> Result<(), Runn
                 content = format!("Marked \"{title}\" as done.");
             } else {
                 content = format!("I could not find a task or subtask called \"{title}\".");
+            }
+        }
+    }
+
+    // Same safety net for tags: models sometimes stop after list_tags, saying
+    // they will add the tag without calling add_tag_to_task. Execute the clear
+    // "put X in ... and tag it Y" / "tag X as Y" request directly.
+    if tool_calls.is_none() && !tag_tool_called {
+        if let Some((task_title, tag_name)) = ai_tools::simple_tag_request(&job.user_message) {
+            let args = json!({ "task_id": task_title, "tag_name": tag_name }).to_string();
+            let calls = vec![json!({
+                "id": "fallback_add_tag",
+                "type": "function",
+                "function": { "name": "add_tag_to_task", "arguments": args }
+            })];
+            job.send(TurnEvent::ToolStart(Value::Array(vec![json!({
+                "name": "add_tag_to_task",
+                "arguments": json!({ "task_id": task_title, "tag_name": tag_name }).to_string(),
+            })])));
+            let (tool_results, round_action_succeeded) =
+                ai_execute::execute_tool_calls_outcome_for_message(
+                    state,
+                    user_id,
+                    &calls,
+                    &job.user_message,
+                )
+                .await;
+            let result_contents: Vec<String> = tool_results
+                .iter()
+                .map(|r| {
+                    r.get("content")
+                        .and_then(|c| c.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                })
+                .collect();
+            job.send(TurnEvent::ToolResults(result_contents));
+            job.add_applied(extract_applied_actions(&tool_results));
+            if round_action_succeeded {
+                action_succeeded = true;
+                if tag_tool_called
+                    || content.trim().is_empty()
+                    || ai_tools::has_hallucinated_action(&content)
+                {
+                    content = format!("Added the \"{tag_name}\" tag to \"{task_title}\".");
+                } else {
+                    content = format!(
+                        "{}\nAdded the \"{tag_name}\" tag to \"{task_title}\".",
+                        content.trim()
+                    );
+                }
             }
         }
     }
