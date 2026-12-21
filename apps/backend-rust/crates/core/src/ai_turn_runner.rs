@@ -624,6 +624,56 @@ async fn run_turn_inner(state: &AppState, job: &Arc<TurnJob>) -> Result<(), Runn
         }
     }
 
+    // Last-resort completion fallback: the hosted weak model sometimes refuses
+    // "mark pick dates done" with "I don't have the tools needed" even after a
+    // nudge, despite complete_task being available. For a plain imperative
+    // completion request, execute complete_task by title directly instead of
+    // ending with a failure.
+    if tool_calls.is_none()
+        && !action_succeeded
+        && (content.trim().is_empty()
+            || ai_tools::is_tool_refusal(&content)
+            || ai_tools::denies_capability(&content))
+    {
+        if let Some(title) = ai_tools::simple_completion_title(&job.user_message) {
+            let args = json!({ "task_id": title }).to_string();
+            let calls = vec![json!({
+                "id": "fallback_complete",
+                "type": "function",
+                "function": { "name": "complete_task", "arguments": args }
+            })];
+            job.send(TurnEvent::ToolStart(Value::Array(vec![json!({
+                "name": "complete_task",
+                "arguments": json!({ "task_id": title }).to_string(),
+            })])));
+            let (tool_results, round_action_succeeded) =
+                ai_execute::execute_tool_calls_outcome_for_message(
+                    state,
+                    user_id,
+                    &calls,
+                    &job.user_message,
+                )
+                .await;
+            let result_contents: Vec<String> = tool_results
+                .iter()
+                .map(|r| {
+                    r.get("content")
+                        .and_then(|c| c.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                })
+                .collect();
+            job.send(TurnEvent::ToolResults(result_contents));
+            job.add_applied(extract_applied_actions(&tool_results));
+            if round_action_succeeded {
+                action_succeeded = true;
+                content = format!("Marked \"{title}\" as done.");
+            } else {
+                content = format!("I could not find a task or subtask called \"{title}\".");
+            }
+        }
+    }
+
     // 4. Persist the assistant placeholder BEFORE streaming (no drop-on-abort).
     job.set_phase("final");
     let placeholder_id = {

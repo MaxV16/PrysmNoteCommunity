@@ -396,6 +396,41 @@ pub fn needs_delete_confirmation(message: &str) -> bool {
     is_delete_request(message) && !is_delete_confirmation(message)
 }
 
+/// True when the message asks to add several watchlist items (a list, "and",
+/// a comma or a number), so the single-add guard should let all of them pass.
+pub fn allows_multiple_watchlist_adds(message: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)(?:,|;|:|\band\b|\b\d+\b|\b(?:two|three|four|five|six|seven|eight|nine|ten|several|multiple|these|those|movies|shows|films|series|titles|items)\b)",
+        )
+        .expect("valid multi-watchlist regex")
+    });
+    re.is_match(message)
+}
+
+/// Extract the task/subtask title from a simple imperative completion request
+/// ("mark pick dates done", "complete the report"). Used only as a server-side
+/// fallback after the hosted model refuses despite having complete_task, so a
+/// weak model cannot leave "mark pick dates done" unanswered.
+pub fn simple_completion_title(message: &str) -> Option<String> {
+    let trimmed = message.trim();
+    let patterns = [
+        r"(?i)^(?:please\s+)?(?:mark|set|check(?:\s+off)?)\s+(?:the\s+)?(?:sub-?task\s+|task\s+)?(.+?)\s+(?:as\s+)?(?:done|complete|completed|finished|dun)[.!]*$",
+        r"(?i)^(?:please\s+)?(?:complete|finish)\s+(?:the\s+)?(?:sub-?task\s+|task\s+)?(.+?)[.!]*$",
+    ];
+    for pattern in patterns {
+        let re = Regex::new(pattern).ok()?;
+        if let Some(caps) = re.captures(trimmed) {
+            let title = caps.get(1)?.as_str().trim().trim_matches('"').trim();
+            if !title.is_empty() && title.chars().count() <= 200 {
+                return Some(title.to_string());
+            }
+        }
+    }
+    None
+}
+
 /// True when a message asks to move a scoped set of tasks (all/not-done tasks
 /// in a list, a date range, a keyword sweep, "all of them") rather than one
 /// named task. Such turns must not offer the single-task `reschedule_task`:
@@ -855,6 +890,25 @@ mod tests {
         assert!(!is_destructive_tool("complete_task"));
         assert!(denies_capability(
             "I'm sorry, but I currently don't have the tools needed to assist with that."
+        ));
+        assert_eq!(
+            simple_completion_title("mark pick dates done").as_deref(),
+            Some("pick dates")
+        );
+        assert_eq!(
+            simple_completion_title("complete the report").as_deref(),
+            Some("report")
+        );
+        assert_eq!(
+            simple_completion_title("mark buy milk as done").as_deref(),
+            Some("buy milk")
+        );
+        assert!(simple_completion_title("what is due this week?").is_none());
+        assert!(allows_multiple_watchlist_adds(
+            "add Inception and Dune to my watchlist"
+        ));
+        assert!(!allows_multiple_watchlist_adds(
+            "add the matrix to my watchlist"
         ));
     }
 

@@ -1082,7 +1082,7 @@
     "type": "function",
     "function": {
       "name": "add_watchlist_item",
-      "description": "Add a movie or TV show to the user's watchlist. Pass tmdb_id and media_type from search_titles when available; if search returns nothing (or there is no search access), pass media_type and title only and the item is added as a manual entry with a synthesized id. status defaults to plan_to_watch. rating is 1-10. Returns the serialized item or an error if it is already on the watchlist.",
+      "description": "Add ONE movie or TV show to the user's watchlist. search_titles may return several similar titles; pick the single best exact match for the user's request (for \"the matrix\" use The Matrix 1999) and call this tool once, never once per search result. Pass tmdb_id and media_type from search_titles when available; if search returns nothing, pass media_type and title only and the item is added as a manual entry. status defaults to plan_to_watch. rating is 1-10. Returns the serialized item or an error if it is already on the watchlist.",
       "parameters": {
         "type": "object",
         "properties": {

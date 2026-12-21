@@ -370,6 +370,10 @@ async fn execute_tool_calls_outcome_guarded(
     // the same title again on each day; a second create of a title that this
     // same request already created is that mistake, so it is refused.
     let mut created_titles: Vec<String> = Vec::new();
+    let allow_multi_watchlist = user_message
+        .map(crate::ai_tools::allows_multiple_watchlist_adds)
+        .unwrap_or(true);
+    let mut watchlist_added = false;
 
     for tc in calls {
         let call_id = tc.get("id").cloned().unwrap_or(Value::Null);
@@ -428,6 +432,16 @@ async fn execute_tool_calls_outcome_guarded(
         if let Some(message) = user_message {
             normalize_tool_args_for_message(name, &mut args, message);
         }
+        if name == "add_watchlist_item" && !allow_multi_watchlist && watchlist_added {
+            results.push(tool_message(
+                call_id,
+                Value::String(obj_str(&json!({
+                    "skipped": true,
+                    "error": "Only one watchlist item was added for this request. search_titles can return several similar titles; pick the single best exact match and do not add every result.",
+                }))),
+            ));
+            continue;
+        }
         let resource = crate::ai_tools::mutation_resource(name);
         // Refuse a second change to the same title within one turn (see
         // `mutated_titles`). Applies only to single-task mutation tools; batch
@@ -476,6 +490,9 @@ async fn execute_tool_calls_outcome_guarded(
             Ok(payloads) => {
                 let committed = payloads.iter().any(|p| !payload_is_error(p));
                 if committed {
+                    if name == "add_watchlist_item" {
+                        watchlist_added = true;
+                    }
                     if name == "create_task" {
                         let title = arg_str(&args, "title").unwrap_or("").trim().to_lowercase();
                         if !title.is_empty() {
