@@ -450,25 +450,53 @@ async fn run_turn_inner(state: &AppState, job: &Arc<TurnJob>) -> Result<(), Runn
         }
 
         let model = job.chain.get(current_model_index).cloned();
-        // Race the provider call against the answer-now signal so an in-flight
-        // (up to 90s) round is dropped immediately and we move to the final
-        // answer. Dropping the future cancels the request.
-        let response = tokio::select! {
-            biased;
-            _ = job.answer_now.notified() => {
-                content.clear();
-                tool_calls = None;
-                break;
+        let mut response: Option<Value> = None;
+        let mut attempt = 0usize;
+        loop {
+            // Race the provider call against the answer-now signal so an in-flight
+            // (up to 90s) round is dropped immediately and we move to the final
+            // answer. Dropping the future cancels the request.
+            let result = tokio::select! {
+                biased;
+                _ = job.answer_now.notified() => {
+                    content.clear();
+                    tool_calls = None;
+                    break;
+                }
+                res = chat_with_cache(
+                    state,
+                    user_id,
+                    &job.provider,
+                    &client,
+                    &messages,
+                    Some(&tools),
+                    model.as_deref(),
+                ) => res,
+            };
+            match result {
+                Ok(value) => {
+                    response = Some(value);
+                    break;
+                }
+                // One immediate retry hides a transient provider routing blip
+                // mid-loop (for example a single HTTP 400/429/5xx from
+                // OpenRouter) without letting a persistent failure through.
+                Err(err) if attempt == 0 && is_transient_runner_error(&err) => {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                }
+                Err(err) => return Err(err),
             }
-            res = chat_with_cache(
-                state,
-                user_id,
-                &job.provider,
-                &client,
-                &messages,
-                Some(&tools),
-                model.as_deref(),
-            ) => res?,
+        }
+        if tool_calls.is_none() && content.is_empty() && response.is_none() {
+            // Broke out through answer_now.
+            content.clear();
+            tool_calls = None;
+            break;
+        }
+        let response = match response {
+            Some(value) => value,
+            None => break,
         };
 
         let choice = LlmClient::first_choice(&response);
@@ -530,7 +558,7 @@ async fn run_turn_inner(state: &AppState, job: &Arc<TurnJob>) -> Result<(), Runn
 
         messages.push(json!({
             "role": "assistant",
-            "content": content,
+            "content": if content.is_empty() { Value::Null } else { Value::String(content.clone()) },
             "tool_calls": calls,
         }));
 
@@ -1291,6 +1319,24 @@ fn http_status(raw: &str) -> Option<u16> {
     digits.parse().ok()
 }
 
+/// Failures worth retrying once inside the tool loop: dropped connections,
+/// rate limits, upstream 5xx, and the occasional transient provider HTTP 400
+/// from OpenRouter routing. A genuinely malformed request fails again fast.
+fn is_transient_provider_error(err: &LlmError) -> bool {
+    match err {
+        LlmError::Request(_) => true,
+        LlmError::Response(raw) => matches!(
+            http_status(raw),
+            Some(400 | 408 | 429 | 500 | 502 | 503 | 504 | 520 | 521 | 522 | 523 | 524)
+        ),
+        _ => false,
+    }
+}
+
+fn is_transient_runner_error(err: &RunnerError) -> bool {
+    matches!(err, RunnerError::Llm(llm) if is_transient_provider_error(llm))
+}
+
 /// Pull the provider's `"message"` field out of an error body, if present.
 fn provider_error_message(raw: &str) -> String {
     let Some(start) = raw.find("\"message\":\"") else {
@@ -1571,6 +1617,34 @@ mod tests {
             provider_error_message("HTTP 402: {\"error\":{\"message\":\"Insufficient Credits\"}}"),
             "Insufficient Credits"
         );
+    }
+
+    #[test]
+    fn transient_provider_errors_are_retryable_once() {
+        for msg in [
+            "HTTP 400: {\"error\":{\"message\":\"provider routing blip\"}}",
+            "HTTP 429: slow down",
+            "HTTP 502: bad gateway",
+            "HTTP 503: unavailable",
+        ] {
+            assert!(
+                is_transient_provider_error(&LlmError::Response(msg.to_string())),
+                "should retry: {msg}"
+            );
+        }
+        assert!(is_transient_provider_error(&LlmError::Request(
+            "timeout".to_string()
+        )));
+        for msg in [
+            "HTTP 401: bad key",
+            "HTTP 402: no credits",
+            "HTTP 404: nope",
+        ] {
+            assert!(
+                !is_transient_provider_error(&LlmError::Response(msg.to_string())),
+                "should not retry: {msg}"
+            );
+        }
     }
 
     fn make_job() -> (Arc<TurnJob>, mpsc::UnboundedReceiver<TurnEvent>) {
