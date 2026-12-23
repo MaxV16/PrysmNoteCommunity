@@ -46,6 +46,10 @@ const UPDATE_TASK_FIELDS: &[&str] = &[
     "end_time",
     "list_id",
     "list_name",
+    "board_section_id",
+    "section_id",
+    "section_name",
+    "board_section_name",
     "reminder_enabled",
     "reminder_at",
     "reminder_inapp",
@@ -243,10 +247,148 @@ fn week_range_for_message(message: &str) -> Option<(NaiveDate, NaiveDate)> {
     Some((start, end))
 }
 
+fn month_number(token: &str) -> Option<u32> {
+    match token.to_ascii_lowercase().as_str() {
+        "jan" | "january" => Some(1),
+        "feb" | "february" => Some(2),
+        "mar" | "march" => Some(3),
+        "apr" | "april" => Some(4),
+        "may" => Some(5),
+        "jun" | "june" => Some(6),
+        "jul" | "july" => Some(7),
+        "aug" | "august" => Some(8),
+        "sep" | "sept" | "september" => Some(9),
+        "oct" | "october" => Some(10),
+        "nov" | "november" => Some(11),
+        "dec" | "december" => Some(12),
+        _ => None,
+    }
+}
+
+fn explicit_date_tokens(message: &str) -> Vec<(usize, usize, NaiveDate)> {
+    let mut found: Vec<(usize, usize, NaiveDate)> = Vec::new();
+    let month = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+    let iso = regex::Regex::new(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b").ok();
+    if let Some(re) = iso {
+        for caps in re.captures_iter(message) {
+            let Some(m) = caps.get(0) else { continue };
+            let y = caps.get(1).and_then(|v| v.as_str().parse::<i32>().ok());
+            let mo = caps.get(2).and_then(|v| v.as_str().parse::<u32>().ok());
+            let d = caps.get(3).and_then(|v| v.as_str().parse::<u32>().ok());
+            if let (Some(y), Some(mo), Some(d)) = (y, mo, d) {
+                if let Some(date) = NaiveDate::from_ymd_opt(y, mo, d) {
+                    found.push((m.start(), m.end(), date));
+                }
+            }
+        }
+    }
+    let day_month_year = regex::Regex::new(&format!(
+        r"(?i)\b(\d{{1,2}})(?:st|nd|rd|th)?\s+({month})\s+(\d{{4}})\b"
+    ))
+    .ok();
+    if let Some(re) = day_month_year {
+        for caps in re.captures_iter(message) {
+            let Some(m) = caps.get(0) else { continue };
+            let d = caps.get(1).and_then(|v| v.as_str().parse::<u32>().ok());
+            let mo = caps.get(2).and_then(|v| month_number(v.as_str()));
+            let y = caps.get(3).and_then(|v| v.as_str().parse::<i32>().ok());
+            if let (Some(y), Some(mo), Some(d)) = (y, mo, d) {
+                if let Some(date) = NaiveDate::from_ymd_opt(y, mo, d) {
+                    found.push((m.start(), m.end(), date));
+                }
+            }
+        }
+    }
+    let month_day_year = regex::Regex::new(&format!(
+        r"(?i)\b({month})\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})\b"
+    ))
+    .ok();
+    if let Some(re) = month_day_year {
+        for caps in re.captures_iter(message) {
+            let Some(m) = caps.get(0) else { continue };
+            let mo = caps.get(1).and_then(|v| month_number(v.as_str()));
+            let d = caps.get(2).and_then(|v| v.as_str().parse::<u32>().ok());
+            let y = caps.get(3).and_then(|v| v.as_str().parse::<i32>().ok());
+            if let (Some(y), Some(mo), Some(d)) = (y, mo, d) {
+                if let Some(date) = NaiveDate::from_ymd_opt(y, mo, d) {
+                    found.push((m.start(), m.end(), date));
+                }
+            }
+        }
+    }
+    found.sort_by_key(|(start, end, _)| (*start, *end));
+    found.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+    found
+}
+
+fn explicit_date_ranges(message: &str) -> Vec<(NaiveDate, NaiveDate)> {
+    let tokens = explicit_date_tokens(message);
+    let mut ranges = Vec::new();
+    let connector = regex::Regex::new(r"(?i)\b(?:to|until|through|till)\b").ok();
+    let Some(connector) = connector else {
+        return ranges;
+    };
+    for pair in tokens.windows(2) {
+        let (start1, end1, d1) = pair[0];
+        let (start2, _, d2) = pair[1];
+        if start2 < end1 || end1 > message.len() || start2 > message.len() {
+            continue;
+        }
+        let between = &message[end1..start2];
+        if connector.is_match(between) && d2 >= d1 {
+            ranges.push((d1, d2));
+        }
+    }
+    ranges
+}
+
+/// An explicit date range in the user's message is authoritative: models were
+/// computing the inclusive end off by one (22 Mar to 2 Apr landing on 3 Apr).
+/// When the created task's start matches a stated range, stamp both dates and
+/// the exact inclusive day count so `duration_days` cannot drift them again.
+fn apply_explicit_date_ranges(obj: &mut Map<String, Value>, message: &str) {
+    let ranges = explicit_date_ranges(message);
+    if ranges.is_empty() {
+        return;
+    }
+    let raw_start = obj
+        .get("start_date")
+        .and_then(|v| v.as_str())
+        .and_then(|s| parse_date_arg(Some(s)));
+    let Some(start) = raw_start else {
+        return;
+    };
+    let Some((pair_start, pair_end)) = ranges.iter().find(|(a, _)| *a == start) else {
+        return;
+    };
+    let days = (*pair_end - *pair_start).num_days() + 1;
+    obj.insert(
+        "start_date".to_string(),
+        json!(pair_start.format("%Y-%m-%d").to_string()),
+    );
+    obj.insert(
+        "due_date".to_string(),
+        json!(pair_end.format("%Y-%m-%d").to_string()),
+    );
+    obj.insert("duration_days".to_string(), json!(days));
+}
+
 fn normalize_tool_args_for_message(tool: &str, args: &mut Value, message: &str) {
     let Some(obj) = args.as_object_mut() else {
         return;
     };
+    if matches!(tool, "create_task" | "add_event") {
+        apply_explicit_date_ranges(obj, message);
+    }
+    if tool == "batch_create_tasks" {
+        if let Some(items) = obj.get_mut("tasks").and_then(|v| v.as_array_mut()) {
+            for item in items {
+                if let Some(item_obj) = item.as_object_mut() {
+                    apply_explicit_date_ranges(item_obj, message);
+                }
+            }
+        }
+    }
     if tool == "reschedule_matching_tasks" {
         sanitize_bulk_reschedule_args(obj, message);
     }
@@ -613,6 +755,7 @@ async fn dispatch(state: &AppState, user_id: Uuid, name: &str, args: &Value) -> 
         "restore_task" => tool_restore_task(state, user_id, args).await,
         "create_list" => tool_create_list(state, user_id, args).await,
         "list_lists" => tool_list_lists(state, user_id).await,
+        "list_sections" => tool_list_sections(state, user_id, args).await,
         "rename_list" => tool_rename_list(state, user_id, args).await,
         "delete_list" => tool_delete_list(state, user_id, args).await,
         "organize_timeline_into_sections" => {
@@ -1104,6 +1247,248 @@ async fn resolve_list_id_by_name(
         .or(compact_match)
         .or(compact_core_match)
         .or(substring))
+}
+
+#[derive(Debug, Clone)]
+struct SectionInfo {
+    id: Uuid,
+    kind: String,
+    title: String,
+    list_id: Option<Uuid>,
+    status: Option<String>,
+    position: i32,
+}
+
+#[derive(Debug)]
+enum SectionArg {
+    Unspecified,
+    Clear,
+    Assigned(SectionInfo),
+    NotFound {
+        requested: String,
+        available: Vec<String>,
+    },
+}
+
+fn section_name_core(name: &str) -> String {
+    let mut s = name.trim().to_lowercase();
+    if let Some(rest) = s.strip_prefix("the ") {
+        s = rest.trim().to_string();
+    }
+    for suffix in [" section", " column", " lane", " group"] {
+        if let Some(rest) = s.strip_suffix(suffix) {
+            let trimmed = rest.trim().to_string();
+            if !trimmed.is_empty() {
+                s = trimmed;
+            }
+            break;
+        }
+    }
+    s
+}
+
+fn is_unsorted_section_alias(name: &str) -> bool {
+    let raw = compact_list_name(name);
+    let core = compact_list_name(&section_name_core(name));
+    let aliases = [
+        "unsorted",
+        "none",
+        "nosection",
+        "unassigned",
+        "unpinned",
+        "notinsection",
+    ];
+    aliases.contains(&raw.as_str()) || aliases.contains(&core.as_str())
+}
+
+async fn load_sections(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<Vec<SectionInfo>, sqlx::Error> {
+    let rows = sql_query!(
+        "SELECT id, kind, title, list_id, status::text AS status, position \
+         FROM board_sections WHERE user_id = $1 ORDER BY position, created_at",
+    )
+    .bind(user_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        out.push(SectionInfo {
+            id: row.try_get("id")?,
+            kind: row.try_get("kind")?,
+            title: row.try_get("title")?,
+            list_id: row.try_get("list_id")?,
+            status: row.try_get("status")?,
+            position: row.try_get("position")?,
+        });
+    }
+    Ok(out)
+}
+
+fn pick_section(
+    sections: &[SectionInfo],
+    name: &str,
+    kind_hint: Option<&str>,
+    list_hint: Option<Uuid>,
+) -> Option<SectionInfo> {
+    let needle = name.trim().to_lowercase();
+    if needle.is_empty() {
+        return None;
+    }
+    let core_needle = section_name_core(&needle);
+    let compact_needle = compact_list_name(&needle);
+    let compact_core_needle = compact_list_name(&core_needle);
+    let mut best: Option<(u32, u32, u32, &SectionInfo)> = None;
+    for section in sections {
+        if let Some(kind) = kind_hint {
+            if !kind.trim().is_empty() && !section.kind.eq_ignore_ascii_case(kind.trim()) {
+                continue;
+            }
+        }
+        let normalized = section.title.trim().to_lowercase();
+        let core = section_name_core(&normalized);
+        let compact = compact_list_name(&normalized);
+        let compact_core = compact_list_name(&core);
+        let name_rank = if normalized == needle {
+            0
+        } else if !core_needle.is_empty() && core == core_needle {
+            1
+        } else if !compact_needle.is_empty() && compact == compact_needle {
+            2
+        } else if !compact_core_needle.is_empty() && compact_core == compact_core_needle {
+            3
+        } else if (!core_needle.is_empty()
+            && (core.contains(&core_needle) || core_needle.contains(&core)))
+            || normalized.contains(&needle)
+            || needle.contains(&normalized)
+        {
+            4
+        } else {
+            continue;
+        };
+        let kind_rank = match section.kind.as_str() {
+            "timeline" => 0,
+            "board" => 1,
+            "kanban" => 2,
+            _ => 3,
+        };
+        let list_rank = match (list_hint, section.list_id) {
+            (Some(a), Some(b)) if a == b => 0,
+            (Some(_), None) => 1,
+            (Some(_), Some(_)) => 3,
+            (None, None) => 0,
+            (None, Some(_)) => 1,
+        };
+        let score = (name_rank, kind_rank, list_rank);
+        if best
+            .as_ref()
+            .map(|(br, bk, bl, _)| score < (*br, *bk, *bl))
+            .unwrap_or(true)
+        {
+            best = Some((score.0, score.1, score.2, section));
+        }
+    }
+    best.map(|(_, _, _, section)| section.clone())
+}
+
+/// Resolve a task's section argument. Accepts `section_name`,
+/// `board_section_name`, `section`, `board_section_id` or `section_id`; a
+/// null value or "Unsorted" clears the section pin.
+async fn resolve_section_arg(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    args: &Value,
+    kind_hint: Option<&str>,
+    list_hint: Option<Uuid>,
+) -> Result<SectionArg, sqlx::Error> {
+    for key in ["board_section_id", "section_id"] {
+        if let Some(value) = args.get(key) {
+            if value.is_null() {
+                return Ok(SectionArg::Clear);
+            }
+            if let Some(raw) = value.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(id) = safe_uuid_str(raw) {
+                    let sections = load_sections(&mut *conn, user_id).await?;
+                    return Ok(match sections.into_iter().find(|s| s.id == id) {
+                        Some(section) => SectionArg::Assigned(section),
+                        None => SectionArg::NotFound {
+                            requested: raw.to_string(),
+                            available: Vec::new(),
+                        },
+                    });
+                }
+                let name = raw.to_string();
+                if is_unsorted_section_alias(&name) {
+                    return Ok(SectionArg::Clear);
+                }
+                let sections = load_sections(&mut *conn, user_id).await?;
+                return Ok(match pick_section(&sections, &name, kind_hint, list_hint) {
+                    Some(section) => SectionArg::Assigned(section),
+                    None => SectionArg::NotFound {
+                        requested: name,
+                        available: sections.iter().map(|s| s.title.clone()).collect(),
+                    },
+                });
+            }
+        }
+    }
+    for key in ["section_name", "board_section_name", "section"] {
+        if let Some(value) = args.get(key) {
+            if value.is_null() {
+                return Ok(SectionArg::Clear);
+            }
+            if let Some(raw) = value.as_str().map(str::trim) {
+                if raw.is_empty() {
+                    continue;
+                }
+                if is_unsorted_section_alias(raw) {
+                    return Ok(SectionArg::Clear);
+                }
+                let sections = load_sections(&mut *conn, user_id).await?;
+                return Ok(match pick_section(&sections, raw, kind_hint, list_hint) {
+                    Some(section) => SectionArg::Assigned(section),
+                    None => SectionArg::NotFound {
+                        requested: raw.to_string(),
+                        available: sections.iter().map(|s| s.title.clone()).collect(),
+                    },
+                });
+            }
+        }
+    }
+    Ok(SectionArg::Unspecified)
+}
+
+async fn resolve_section_for_args(
+    state: &AppState,
+    user_id: Uuid,
+    args: &Value,
+    kind_hint: Option<&str>,
+    list_hint: Option<Uuid>,
+) -> Result<SectionArg, ApiError> {
+    let mut tx = begin(state, user_id).await?;
+    let outcome = resolve_section_arg(&mut *tx, user_id, args, kind_hint, list_hint)
+        .await
+        .map_err(db_err)?;
+    tx.commit().await.map_err(db_err)?;
+    Ok(outcome)
+}
+
+fn apply_section_to_request(req: &mut tasks::CreateTaskRequest, section: &SectionInfo) {
+    if let Some(status) = section
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        req.status = status.to_string();
+        req.board_section_id = None;
+    } else {
+        req.board_section_id = Some(section.id);
+        if req.list_id.is_none() {
+            req.list_id = section.list_id;
+        }
+    }
 }
 
 /// Push the shared search scope filters onto a query builder.
@@ -1809,7 +2194,33 @@ async fn tool_create_task(state: &AppState, user_id: Uuid, args: &Value) -> Tool
     }
 
     let resolved_list = resolve_create_list(state, user_id, args).await?;
-    let req = build_create_request(args, &title, None, resolved_list);
+    let section_outcome = resolve_section_for_args(
+        state,
+        user_id,
+        args,
+        arg_str(args, "section_kind"),
+        resolved_list,
+    )
+    .await?;
+    let section_assigned = match section_outcome {
+        SectionArg::Unspecified | SectionArg::Clear => None,
+        SectionArg::Assigned(section) => Some(section),
+        SectionArg::NotFound {
+            requested,
+            available,
+        } => {
+            return ok_obj(json!({
+                "created": false,
+                "error": format!("Section '{requested}' not found, so the task was not created."),
+                "available_sections": available,
+                "hint": "Call list_sections to see the exact section titles, then retry with section_name. Do not create the task in Unsorted when the user named a section.",
+            }));
+        }
+    };
+    let mut req = build_create_request(args, &title, None, resolved_list);
+    if let Some(section) = &section_assigned {
+        apply_section_to_request(&mut req, section);
+    }
     let created = tasks::svc_create_task(state, user_id, req).await?;
     let task_id = created
         .get("id")
@@ -1836,6 +2247,14 @@ async fn tool_create_task(state: &AppState, user_id: Uuid, args: &Value) -> Tool
     // A pre-formatted span the model can quote verbatim: it used to describe a
     // 2026-10-27..2026-11-05 task as ending on November 4 after doing its own
     // arithmetic. Counting the start day is the server's job.
+    if let Some(section) = &section_assigned {
+        created_payload["section"] = json!({
+            "id": section.id.to_string(),
+            "title": section.title,
+            "kind": section.kind,
+            "status": section.status,
+        });
+    }
     if let (Some(start), Some(end)) = (ts, te) {
         let days = (end - start).num_days() + 1;
         created_payload["task"]["span"] = json!(format!("{} to {} ({days} days)", start, end));
@@ -2110,6 +2529,48 @@ async fn tool_update_task(state: &AppState, user_id: Uuid, args: &Value) -> Tool
                     None => payloads.push(obj_str(
                         &json!({ "error": format!("List '{name}' not found") }),
                     )),
+                }
+            }
+            "board_section_id" | "section_id" | "section_name" | "board_section_name" => {
+                let mut single = Map::new();
+                single.insert(key.clone(), value.clone());
+                match resolve_section_arg(
+                    &mut *tx,
+                    user_id,
+                    &Value::Object(single),
+                    arg_str(args, "section_kind"),
+                    t.list_id,
+                )
+                .await
+                .map_err(db_err)?
+                {
+                    SectionArg::Unspecified => {}
+                    SectionArg::Clear => {
+                        t.board_section_id = None;
+                        applied.push(key.clone());
+                    }
+                    SectionArg::Assigned(section) => {
+                        if let Some(status) = section
+                            .status
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            t.status = status.to_string();
+                            t.board_section_id = None;
+                        } else {
+                            t.board_section_id = Some(section.id);
+                        }
+                        applied.push(key.clone());
+                    }
+                    SectionArg::NotFound {
+                        requested,
+                        available,
+                    } => payloads.push(obj_str(&json!({
+                        "error": format!("Section '{requested}' not found"),
+                        "available_sections": available,
+                        "hint": "Call list_sections to see the exact section titles, or use 'Unsorted' to clear the section.",
+                    }))),
                 }
             }
             "reminder_enabled" => match value.as_bool() {
@@ -3040,12 +3501,71 @@ async fn tool_batch_create_tasks(state: &AppState, user_id: Uuid, args: &Value) 
     if batch.len() > 50 {
         return ok_obj(json!({ "error": "Too many tasks in one batch (max 50)" }));
     }
+    // Top-level scope/section arguments apply to every item that does not set
+    // its own, so "add these to the Important section" reaches every task.
+    let inheritance = [
+        "list_name",
+        "list_id",
+        "section_name",
+        "board_section_name",
+        "board_section_id",
+        "section_id",
+        "section_kind",
+    ];
+    let mut effective: Vec<Value> = Vec::with_capacity(batch.len());
+    for item in &batch {
+        let mut merged = item.clone();
+        if let Some(obj) = merged.as_object_mut() {
+            if let Some(parent) = args.as_object() {
+                for key in inheritance {
+                    if !obj.contains_key(key) {
+                        if let Some(value) = parent.get(key) {
+                            obj.insert(key.to_string(), value.clone());
+                        }
+                    }
+                }
+            }
+        }
+        effective.push(merged);
+    }
+    // Pre-resolve lists and sections before creating anything, so a bad
+    // section name never leaves a partial batch in Unsorted.
+    let mut resolved: Vec<(Option<Uuid>, Option<SectionInfo>)> =
+        Vec::with_capacity(effective.len());
+    for item in &effective {
+        let resolved_list = resolve_create_list(state, user_id, item).await?;
+        let outcome = resolve_section_for_args(
+            state,
+            user_id,
+            item,
+            arg_str(item, "section_kind"),
+            resolved_list,
+        )
+        .await?;
+        let section = match outcome {
+            SectionArg::Unspecified | SectionArg::Clear => None,
+            SectionArg::Assigned(section) => Some(section),
+            SectionArg::NotFound {
+                requested,
+                available,
+            } => {
+                return ok_obj(json!({
+                    "created_count": 0,
+                    "created": false,
+                    "error": format!("Section '{requested}' not found, so no tasks were created."),
+                    "available_sections": available,
+                    "hint": "Call list_sections to see the exact section titles, then retry batch_create_tasks with section_name. Do not leave the tasks in Unsorted when the user named a section.",
+                }));
+            }
+        };
+        resolved.push((resolved_list, section));
+    }
     // A duration ("make it last 10 days") was once turned into ten tasks, one
     // per day. Three or more entries sharing a title is that pattern, never an
     // intended batch, so keep the first and report the collapse.
     let mut title_counts: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
-    for item in &batch {
+    for item in &effective {
         let t = item
             .get("title")
             .and_then(|v| v.as_str())
@@ -3057,7 +3577,7 @@ async fn tool_batch_create_tasks(state: &AppState, user_id: Uuid, args: &Value) 
     let mut collapsed: Vec<String> = Vec::new();
     let mut seen_repeated: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut created: Vec<Value> = Vec::new();
-    for item in &batch {
+    for (idx, item) in effective.iter().enumerate() {
         let raw_title = item
             .get("title")
             .and_then(|v| v.as_str())
@@ -3073,13 +3593,25 @@ async fn tool_batch_create_tasks(state: &AppState, user_id: Uuid, args: &Value) 
                 continue;
             }
         }
-        let resolved_list = resolve_create_list(state, user_id, item).await?;
-        let req = build_create_request(item, &title, None, resolved_list);
+        let (resolved_list, section) = &resolved[idx];
+        let mut req = build_create_request(item, &title, None, *resolved_list);
+        if let Some(section) = section {
+            apply_section_to_request(&mut req, section);
+        }
         let value = tasks::svc_create_task(state, user_id, req).await?;
-        created.push(json!({
+        let mut entry = json!({
             "id": value.get("id").cloned().unwrap_or(Value::Null),
             "title": value.get("title").cloned().unwrap_or(Value::Null),
-        }));
+        });
+        if let Some(section) = section {
+            entry["section"] = json!({
+                "id": section.id.to_string(),
+                "title": section.title,
+                "kind": section.kind,
+                "status": section.status,
+            });
+        }
+        created.push(entry);
     }
     if collapsed.is_empty() {
         return ok_obj(json!({ "created_count": created.len(), "tasks": created }));
@@ -3095,7 +3627,33 @@ async fn tool_batch_create_tasks(state: &AppState, user_id: Uuid, args: &Value) 
 async fn tool_add_event(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
     let title = arg_str(args, "title").unwrap_or("Untitled").to_string();
     let resolved_list = resolve_create_list(state, user_id, args).await?;
-    let req = build_create_request(args, &title, Some(2), resolved_list);
+    let section_outcome = resolve_section_for_args(
+        state,
+        user_id,
+        args,
+        arg_str(args, "section_kind"),
+        resolved_list,
+    )
+    .await?;
+    let section_assigned = match section_outcome {
+        SectionArg::Unspecified | SectionArg::Clear => None,
+        SectionArg::Assigned(section) => Some(section),
+        SectionArg::NotFound {
+            requested,
+            available,
+        } => {
+            return ok_obj(json!({
+                "created": false,
+                "error": format!("Section '{requested}' not found, so the event was not created."),
+                "available_sections": available,
+                "hint": "Call list_sections to see the exact section titles, then retry add_event with section_name.",
+            }));
+        }
+    };
+    let mut req = build_create_request(args, &title, Some(2), resolved_list);
+    if let Some(section) = &section_assigned {
+        apply_section_to_request(&mut req, section);
+    }
     let created = tasks::svc_create_task(state, user_id, req).await?;
     let task_id = created
         .get("id")
@@ -3118,6 +3676,14 @@ async fn tool_add_event(state: &AppState, user_id: Uuid, args: &Value) -> ToolRe
             "start_date": created.get("start_date").cloned().unwrap_or(Value::Null),
         },
     });
+    if let Some(section) = &section_assigned {
+        payload["section"] = json!({
+            "id": section.id.to_string(),
+            "title": section.title,
+            "kind": section.kind,
+            "status": section.status,
+        });
+    }
     if let (Some(tid), Some(ts)) = (task_id, ts) {
         let te = te.unwrap_or(ts);
         let mut tx = begin(state, user_id).await?;
@@ -3884,6 +4450,87 @@ async fn tool_list_lists(state: &AppState, user_id: Uuid) -> ToolResult {
         })
         .collect();
     ok_obj(json!({ "count": lists.len(), "lists": lists }))
+}
+
+async fn tool_list_sections(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
+    let kind = arg_str(args, "kind")
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty());
+    if let Some(kind) = &kind {
+        if !matches!(kind.as_str(), "board" | "kanban" | "timeline") {
+            return ok_obj(json!({
+                "error": "kind must be one of board, kanban or timeline",
+            }));
+        }
+    }
+    let mut tx = begin(state, user_id).await?;
+    let list_id_arg = args.get("list_id").and_then(safe_uuid);
+    let list_name = arg_str(args, "list_name")
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let list_filter = if let Some(id) = list_id_arg {
+        Some(id)
+    } else if let Some(name) = list_name {
+        match resolve_list_id_by_name(&mut *tx, user_id, name)
+            .await
+            .map_err(db_err)?
+        {
+            Some(id) => Some(id),
+            None => {
+                tx.rollback().await.ok();
+                return ok_obj(json!({
+                    "error": format!("No list named '{name}' was found."),
+                    "hint": "Call list_lists to see exact list names, or omit list_name to list sections across lists.",
+                }));
+            }
+        }
+    } else {
+        None
+    };
+    let sections = load_sections(&mut *tx, user_id).await.map_err(db_err)?;
+    let list_rows = sql_query!("SELECT id, name FROM lists WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_err)?;
+    let mut list_names: std::collections::HashMap<Uuid, String> = std::collections::HashMap::new();
+    for row in &list_rows {
+        list_names.insert(row.get("id"), row.get("name"));
+    }
+    let count_rows = sql_query!(
+        "SELECT board_section_id, COUNT(*) AS count FROM tasks          WHERE user_id = $1 AND deleted_at IS NULL AND board_section_id IS NOT NULL          GROUP BY board_section_id",
+    )
+    .bind(user_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(db_err)?;
+    let mut task_counts: std::collections::HashMap<Uuid, i64> = std::collections::HashMap::new();
+    for row in &count_rows {
+        task_counts.insert(row.get("board_section_id"), row.get("count"));
+    }
+    tx.commit().await.map_err(db_err)?;
+    let out: Vec<Value> = sections
+        .iter()
+        .filter(|s| kind.as_deref().map(|k| s.kind == k).unwrap_or(true))
+        .filter(|s| list_filter.map(|id| s.list_id == Some(id)).unwrap_or(true))
+        .map(|s| {
+            json!({
+                "id": s.id.to_string(),
+                "title": s.title,
+                "kind": s.kind,
+                "list_id": s.list_id.map(|u| u.to_string()),
+                "list_name": s.list_id.and_then(|id| list_names.get(&id).cloned()),
+                "status": s.status,
+                "position": s.position,
+                "task_count": task_counts.get(&s.id).copied().unwrap_or(0),
+            })
+        })
+        .collect();
+    ok_obj(json!({
+        "count": out.len(),
+        "sections": out,
+        "note": "Tasks with no section appear in the virtual 'Unsorted' lane. Pass section_name (or fields.section_name) to create_task, batch_create_tasks, add_event or update_task to pin a task to a named section; pass section_name='Unsorted' or null to clear it.",
+    }))
 }
 
 async fn tool_rename_list(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
@@ -5923,6 +6570,216 @@ mod tests {
         for sql in [
             "DELETE FROM tasks WHERE user_id = $1",
             "DELETE FROM lists WHERE user_id = $1",
+            "DELETE FROM users WHERE id = $1",
+        ] {
+            sql_query!(sql)
+                .bind(user.id)
+                .execute(&state.pool)
+                .await
+                .expect("cleanup");
+        }
+    }
+
+    #[test]
+    fn explicit_date_ranges_keep_the_stated_inclusive_end() {
+        let message = "add these in as long tasks: Student Reading Week Monday, 15 February 2027 to Friday 19 February 2027 and Easter Vacation Monday, 22 March 2027 to Friday, 2 April 2027";
+        let ranges = explicit_date_ranges(message);
+        assert_eq!(ranges.len(), 2, "ranges: {ranges:?}");
+        assert_eq!(ranges[0].0.to_string(), "2027-02-15");
+        assert_eq!(ranges[0].1.to_string(), "2027-02-19");
+        assert_eq!(ranges[1].0.to_string(), "2027-03-22");
+        assert_eq!(ranges[1].1.to_string(), "2027-04-02");
+
+        let mut args = json!({
+            "title": "Easter Vacation",
+            "start_date": "2027-03-22",
+            "due_date": "2027-04-03",
+            "duration_days": 13
+        });
+        normalize_tool_args_for_message("create_task", &mut args, message);
+        assert_eq!(args["start_date"], "2027-03-22");
+        assert_eq!(args["due_date"], "2027-04-02");
+        assert_eq!(args["duration_days"], 12);
+
+        let mut batch = json!({
+            "tasks": [
+                { "title": "Student Reading Week", "start_date": "2027-02-15", "due_date": "2027-02-20" },
+                { "title": "Easter Vacation", "start_date": "2027-03-22", "due_date": "2027-04-03" }
+            ]
+        });
+        normalize_tool_args_for_message("batch_create_tasks", &mut batch, message);
+        assert_eq!(batch["tasks"][0]["due_date"], "2027-02-19");
+        assert_eq!(batch["tasks"][1]["due_date"], "2027-04-02");
+    }
+
+    #[test]
+    fn section_names_match_loosely_and_prefer_timeline_over_other_kinds() {
+        let sections = vec![
+            SectionInfo {
+                id: Uuid::new_v4(),
+                kind: "kanban".into(),
+                title: "Important".into(),
+                list_id: None,
+                status: Some("todo".into()),
+                position: 0,
+            },
+            SectionInfo {
+                id: Uuid::new_v4(),
+                kind: "timeline".into(),
+                title: "Important".into(),
+                list_id: None,
+                status: None,
+                position: 1,
+            },
+            SectionInfo {
+                id: Uuid::new_v4(),
+                kind: "timeline".into(),
+                title: "Reading".into(),
+                list_id: None,
+                status: None,
+                position: 2,
+            },
+        ];
+        let picked = pick_section(&sections, "the important section", None, None).unwrap();
+        assert_eq!(picked.kind, "timeline");
+        assert_eq!(picked.title, "Important");
+        let reading = pick_section(&sections, "read", None, None).unwrap();
+        assert_eq!(reading.title, "Reading");
+        assert!(pick_section(&sections, "missing", None, None).is_none());
+        assert!(is_unsorted_section_alias("Unsorted"));
+        assert!(is_unsorted_section_alias("no section"));
+        assert!(!is_unsorted_section_alias("Important"));
+    }
+
+    #[tokio::test]
+    async fn create_and_update_tasks_apply_named_sections_and_exact_ranges() {
+        let Some(state) = live_state() else {
+            return;
+        };
+        let email = format!("rust-ai-sections-{}@test.local", Uuid::new_v4());
+        let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
+            .await
+            .expect("create user");
+        let section_id: Uuid = sql_query_scalar!(
+            Uuid,
+            "INSERT INTO board_sections (user_id, kind, title, status, position) \
+             VALUES ($1, 'timeline', 'Important', NULL, 0) RETURNING id",
+        )
+        .bind(user.id)
+        .fetch_one(&state.pool)
+        .await
+        .expect("section");
+
+        let call = |id: &'static str, name: &'static str, args: Value| {
+            json!({
+                "id": id,
+                "function": { "name": name, "arguments": serde_json::to_string(&args).unwrap() },
+            })
+        };
+        let message = "add these in as long tasks into the important section: Student Reading Week 15 February 2027 to 19 February 2027 and Easter Vacation 22 March 2027 to 2 April 2027";
+
+        let (out, _) = execute_tool_calls_outcome_for_message(
+            &state,
+            user.id,
+            &[call(
+                "c1",
+                "create_task",
+                json!({
+                    "title": "Easter Vacation",
+                    "start_date": "2027-03-22",
+                    "due_date": "2027-04-03",
+                    "priority": 1,
+                    "section_name": "the important section"
+                }),
+            )],
+            message,
+        )
+        .await;
+        let easter = first_content(&out);
+        assert_eq!(easter["created"], true, "easter: {easter}");
+        assert_eq!(easter["task"]["start_date"], "2027-03-22");
+        assert_eq!(easter["task"]["due_date"], "2027-04-02");
+        assert_eq!(easter["section"]["title"], "Important");
+        assert_eq!(easter["section"]["id"], section_id.to_string());
+
+        let pinned: Option<Uuid> = {
+            let mut tx = begin(&state, user.id).await.expect("tx");
+            let row = sql_query!(
+                "SELECT board_section_id FROM tasks WHERE user_id = $1 AND title = 'Easter Vacation' AND deleted_at IS NULL",
+            )
+            .bind(user.id)
+            .fetch_one(&mut *tx)
+            .await
+            .expect("task row");
+            tx.commit().await.expect("commit");
+            row.get("board_section_id")
+        };
+        assert_eq!(pinned, Some(section_id));
+
+        let (out, _) = execute_tool_calls_outcome_for_message(
+            &state,
+            user.id,
+            &[call(
+                "c2",
+                "create_task",
+                json!({ "title": "Missing section task", "section_name": "No Such Section" }),
+            )],
+            "add it to the no such section",
+        )
+        .await;
+        let missing = first_content(&out);
+        assert_eq!(missing["created"], false, "missing: {missing}");
+        assert!(missing["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Section 'No Such Section' not found"));
+        assert!(missing["available_sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "Important"));
+
+        let (out, _) = execute_tool_calls_outcome_for_message(
+            &state,
+            user.id,
+            &[call(
+                "c3",
+                "update_task",
+                json!({ "task_id": "Easter Vacation", "fields": { "section_name": "Unsorted" } }),
+            )],
+            "move Easter Vacation out of the section",
+        )
+        .await;
+        assert_eq!(first_content(&out)["updated"], true);
+        let cleared: Option<Uuid> = {
+            let mut tx = begin(&state, user.id).await.expect("tx");
+            let row = sql_query!(
+                "SELECT board_section_id FROM tasks WHERE user_id = $1 AND title = 'Easter Vacation' AND deleted_at IS NULL",
+            )
+            .bind(user.id)
+            .fetch_one(&mut *tx)
+            .await
+            .expect("task row");
+            tx.commit().await.expect("commit");
+            row.get("board_section_id")
+        };
+        assert_eq!(cleared, None);
+
+        let (out, _) = execute_tool_calls_outcome_for_message(
+            &state,
+            user.id,
+            &[call("c4", "list_sections", json!({}))],
+            "list sections",
+        )
+        .await;
+        let sections = first_content(&out);
+        assert_eq!(sections["count"], 1, "sections: {sections}");
+        assert_eq!(sections["sections"][0]["title"], "Important");
+        assert_eq!(sections["sections"][0]["kind"], "timeline");
+
+        for sql in [
+            "DELETE FROM tasks WHERE user_id = $1",
+            "DELETE FROM board_sections WHERE user_id = $1",
             "DELETE FROM users WHERE id = $1",
         ] {
             sql_query!(sql)

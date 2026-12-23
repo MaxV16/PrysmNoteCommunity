@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::ai_execute::ToolResult;
 use crate::AppState;
 
-/// The tool definitions shipped by the open core (49 tools).
+/// The tool definitions shipped by the open core (50 tools).
 pub const TOOL_DEFINITIONS_JSON: &str = include_str!("ai_tools.json");
 
 static TOOL_DEFINITIONS: OnceLock<Vec<Value>> = OnceLock::new();
@@ -193,7 +193,7 @@ pub fn tools_for_user(premium: bool) -> Vec<Value> {
 
 /// Coarse tool families used to trim the per-turn tool payload.
 ///
-/// Sending all 49 core definitions costs about 30 KB of JSON (plus the EE
+/// Sending all 50 core definitions costs about 30 KB of JSON (plus the EE
 /// modules), and that prefill is the dominant time-to-first-token cost, so a
 /// turn only carries the families its message plausibly needs.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -250,7 +250,9 @@ impl ToolFamily {
             | "convert_subtasks_to_description"
             | "suggest_subtasks" => Some(ToolFamily::Subtasks),
             "list_tags" | "add_tag_to_task" => Some(ToolFamily::Tags),
-            "create_list" | "list_lists" | "rename_list" | "delete_list" => Some(ToolFamily::Lists),
+            "create_list" | "list_lists" | "rename_list" | "delete_list" | "list_sections" => {
+                Some(ToolFamily::Lists)
+            }
             "batch_create_tasks"
             | "batch_delete_tasks"
             | "delete_matching_tasks"
@@ -282,7 +284,9 @@ impl ToolFamily {
                 r"(?i)(?:sub.?tasks?|check.?lists?|break\s?(?:it\s?)?down|breakdown|step by step|\bsteps?\b|convert\w*|\bsplit\b|\bitemi[sz]e\b|\boutline\b)"
             }
             ToolFamily::Tags => r"(?i)\b(?:tags?|tagged|label\w*|categor(?:y|ies|i[sz]e))\b",
-            ToolFamily::Lists => r"(?i)\b(?:lists?|projects?|folders?|workspaces?)\b",
+            ToolFamily::Lists => {
+                r"(?i)\b(?:lists?|projects?|folders?|workspaces?|sections?|lanes?|columns?)\b"
+            }
             ToolFamily::Bulk => {
                 r"(?i)\b(?:batch|multiple|several|everything|matching|organi[sz]e\w*|sections?|timeline|sort\w*|group\w*|clean\s?up|bulk)\b|\b(?:all|every|each|both)\b.{0,24}\b(?:tasks?|items?|entries|events?|things?|todos?)\b|\b(?:delete|clear|remove)\s+(?:all|everything)\b"
             }
@@ -790,7 +794,7 @@ mod tests {
     #[test]
     fn tool_definitions_are_well_formed() {
         let defs = tool_definitions();
-        assert_eq!(defs.len(), 49);
+        assert_eq!(defs.len(), 50);
         for def in defs {
             let name = def
                 .get("function")

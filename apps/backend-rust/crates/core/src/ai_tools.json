@@ -56,7 +56,7 @@
     "type": "function",
     "function": {
       "name": "create_task",
-      "description": "Create a new task. IMPORTANT: if the user mentions a date/time or relative day (tomorrow, next Monday, Friday, etc.), resolve it to an exact ISO date using TODAY'S DATE and ALWAYS pass it in start_date (and due_date if relevant). Do not create date-less tasks when the user gave a date. When a specific date is used, first call list_tasks_by_date_range for that date to flag conflicts in your reply (medical/priority-1 tasks outrank regular meetings). TITLE vs DESCRIPTION: keep title SHORT and actionable (a concise noun-phrase, ~6 words max, e.g. \"Buy supplies\"). Put ALL supporting detail, item/vendor specifics and context into description. NEVER silently drop user detail.",
+      "description": "Create a new task. IMPORTANT: if the user mentions a date/time or relative day (tomorrow, next Monday, Friday, etc.), resolve it to an exact ISO date using TODAY'S DATE and ALWAYS pass it in start_date (and due_date if relevant). Do not create date-less tasks when the user gave a date. When a specific date is used, first call list_tasks_by_date_range for that date to flag conflicts in your reply (medical/priority-1 tasks outrank regular meetings). TITLE vs DESCRIPTION: keep title SHORT and actionable (a concise noun-phrase, ~6 words max, e.g. \"Buy supplies\"). Put ALL supporting detail, item/vendor specifics and context into description. NEVER silently drop user detail. To add a task to a named section (for example 'add these into the Important section'), pass section_name with that section name; never claim it was added to a section unless the result shows the section. A period or date range is ONE long task with start_date and due_date (or duration_days).",
       "parameters": {
         "type": "object",
         "properties": {
@@ -128,6 +128,10 @@
             "type": "boolean",
             "description": "also email the reminder (honours the user's email reminders setting)"
           },
+          "section_name": {
+            "type": "string",
+            "description": "name of the section to pin the task to (a timeline lane, board group or kanban column), for example 'Important'; matched case-insensitively ignoring spaces and punctuation. Only set when the user asks to put the task in a named section; omit or pass 'Unsorted' to leave it unpinned."
+          },
           "duration_days": {
             "type": "integer",
             "minimum": 1,
@@ -144,7 +148,7 @@
     "type": "function",
     "function": {
       "name": "update_task",
-      "description": "Update task fields. IMPORTANT: when the user says a task is done, complete, finished or similar, set fields to {\"status\": \"done\"} - do NOT delete the task. To move a task to another list, set fields to {\"list_name\": \"<exact list name>\"}. Supported fields: title, description, status (backlog|todo|in_progress|done|cancelled), priority, start_date, due_date, start_time (HH:MM), end_time (HH:MM), list_id, list_name (a list name, resolved case-insensitively; prefer this when the user names a list), reminder_enabled (true to remind the user about this task; reminders are off by default), reminder_at (ISO 8601 date-time), reminder_inapp, reminder_push, reminder_email. Set reminder_at to null to clear a scheduled reminder. Returns {\"updated\": true} only when every field applied; on failure it returns an error (and \"partial\": true with the applied fields when only some applied).",
+      "description": "Update task fields. IMPORTANT: when the user says a task is done, complete, finished or similar, set fields to {\"status\": \"done\"} - do NOT delete the task. To move a task to another list, set fields to {\"list_name\": \"<exact list name>\"}. Supported fields: title, description, status (backlog|todo|in_progress|done|cancelled), priority, start_date, due_date, start_time (HH:MM), end_time (HH:MM), list_id, list_name (a list name, resolved case-insensitively; prefer this when the user names a list), section_name (a timeline lane / board group / kanban column name, resolved case-insensitively; pass null or 'Unsorted' to clear the section pin), reminder_enabled (true to remind the user about this task; reminders are off by default), reminder_at (ISO 8601 date-time), reminder_inapp, reminder_push, reminder_email. Set reminder_at to null to clear a scheduled reminder. Returns {\"updated\": true} only when every field applied; on failure it returns an error (and \"partial\": true with the applied fields when only some applied).",
       "parameters": {
         "type": "object",
         "properties": {
@@ -153,7 +157,7 @@
           },
           "fields": {
             "type": "object",
-            "description": "fields to update, e.g. {\"status\": \"done\"} to mark complete or {\"list_name\": \"Christmas\"} to move it to a list"
+            "description": "fields to update, e.g. {\"status\": \"done\"} to mark complete, {\"list_name\": \"Christmas\"} to move it to a list, or {\"section_name\": \"Important\"} to add it to a named section"
           }
         },
         "required": [
@@ -518,7 +522,7 @@
     "type": "function",
     "function": {
       "name": "batch_create_tasks",
-      "description": "Create multiple tasks at once (for compound commands). Keep each title short and actionable (~6 words); put supporting detail into that task's description.",
+      "description": "Create multiple tasks at once (for compound commands). Keep each title short and actionable (~6 words); put supporting detail into that task's description. If the user names a section, pass section_name for each task (or once at the top level to apply to all). Pass list_name at the top level or per task when the user names a list.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -566,12 +570,20 @@
                 "list_name": {
                   "type": "string",
                   "description": "name of the list to put the task in (case-insensitive). Only set when the user explicitly names a list; omit otherwise so the task lands in the main list."
+                },
+                "section_name": {
+                  "type": "string",
+                  "description": "name of the section to pin the task to (a timeline lane, board group or kanban column), for example 'Important'; matched case-insensitively ignoring spaces and punctuation. Only set when the user asks to put the task in a named section; omit or pass 'Unsorted' to leave it unpinned."
                 }
               },
               "required": [
                 "title"
               ]
             }
+          },
+          "section_name": {
+            "type": "string",
+            "description": "optional default section name for every task in this batch (e.g. 'Important')"
           }
         },
         "required": [
@@ -584,7 +596,7 @@
     "type": "function",
     "function": {
       "name": "add_event",
-      "description": "Record a dated commitment or life event from a day diary, voice note, or free-form narrative (an appointment, meeting, booking, purchase like 'I bought tickets on Ticketmaster', a party, travel, a goal, an errand, etc.). Resolve EVERY relative date mentioned ('the 25th', 'next week', 'this Friday', 'tomorrow', 'next month') to an exact YYYY-MM-DD using TODAY'S DATE before calling, and ALWAYS pass start_date. When the user gives a clock time ('at 2', '6pm', '9-12'), pass start_time (and end_time for ranges) as HH:MM. Put only context the user actually said (location/venue, vendor or source, people, why) into description; never invent details. Use this ONLY for scheduling additions; for cancellations/backing out of something use cancel_task_by_keywords. When the user narrates a whole day with several events, call add_event once per discrete commitment (you may batch by issuing several calls in one turn).",
+      "description": "Record a dated commitment or life event from a day diary, voice note, or free-form narrative (an appointment, meeting, booking, purchase like 'I bought tickets on Ticketmaster', a party, travel, a goal, an errand, etc.). Resolve EVERY relative date mentioned ('the 25th', 'next week', 'this Friday', 'tomorrow', 'next month') to an exact YYYY-MM-DD using TODAY'S DATE before calling, and ALWAYS pass start_date. When the user gives a clock time ('at 2', '6pm', '9-12'), pass start_time (and end_time for ranges) as HH:MM. Put only context the user actually said (location/venue, vendor or source, people, why) into description; never invent details. Use this ONLY for scheduling additions; for cancellations/backing out of something use cancel_task_by_keywords. When the user narrates a whole day with several events, call add_event once per discrete commitment (you may batch by issuing several calls in one turn). If the user names a section (e.g. 'add it to the Important section'), pass section_name.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -621,6 +633,10 @@
           "recurrence_rule": {
             "type": "string",
             "description": "RRULE string if the commitment recurs"
+          },
+          "section_name": {
+            "type": "string",
+            "description": "name of the section to pin the task to (a timeline lane, board group or kanban column), for example 'Important'; matched case-insensitively ignoring spaces and punctuation. Only set when the user asks to put the task in a named section; omit or pass 'Unsorted' to leave it unpinned."
           }
         },
         "required": [
@@ -973,6 +989,35 @@
       "parameters": {
         "type": "object",
         "properties": {},
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "list_sections",
+      "description": "List the user's task sections (timeline lanes, board groups and kanban status columns) with id, title, kind, list and task count. Call this when the user names a section (for example 'the Important section') and you are unsure of the exact title, then pass section_name to create_task/batch_create_tasks/add_event/update_task. Tasks with no section appear in the virtual 'Unsorted' lane.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "timeline",
+              "board",
+              "kanban"
+            ],
+            "description": "optional section kind filter"
+          },
+          "list_name": {
+            "type": "string",
+            "description": "optional list name; timeline sections can be scoped to a list"
+          },
+          "list_id": {
+            "type": "string"
+          }
+        },
         "required": []
       }
     }
