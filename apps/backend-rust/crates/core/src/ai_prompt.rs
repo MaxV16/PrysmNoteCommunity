@@ -485,6 +485,25 @@ mod tests {
     }
 
     #[test]
+    fn system_prompt_distinguishes_reference_lists_from_search_scope() {
+        let messages = build_messages(
+            &[],
+            "move all the order subtasks into the description in the same format of the task wishlist in the wishlist list",
+            None,
+            None,
+            None,
+            false,
+        );
+        let system = messages[0]["content"].as_str().unwrap();
+        assert!(system.contains("LIST REFERENCE vs SCOPE"));
+        assert!(system.contains("NOT a filter for the target task"));
+        assert!(system.contains("WITHOUT list_name"));
+        assert!(system.contains("convert_subtasks_to_description"));
+        assert!(system.contains("same format as wishlist"));
+        assert!(system.contains("other_list_matches"));
+    }
+
+    #[test]
     fn system_prompt_has_no_em_dashes() {
         let messages = build_messages(&[], "hi", None, None, None, true);
         assert!(

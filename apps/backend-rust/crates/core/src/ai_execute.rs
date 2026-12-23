@@ -1295,6 +1295,7 @@ async fn tool_search_tasks(state: &AppState, user_id: Uuid, args: &Value) -> Too
             return ok_obj(json!({
                 "error": format!("No list named '{name}' was found, so nothing was searched. Check the exact list name (spelling differences like 'Wish list' and 'Wishlist' are matched automatically)."),
                 "found": 0,
+                "hint": "If you are not sure which list the task is in, call search_tasks again WITHOUT list_name to search all lists.",
             }));
         }
         tx.commit().await.map_err(db_err)?;
@@ -1320,6 +1321,7 @@ async fn tool_search_tasks(state: &AppState, user_id: Uuid, args: &Value) -> Too
                         return ok_obj(json!({
                             "error": format!("No list named '{lname}' was found, so nothing was searched. Check the exact list name (spelling differences like 'Wish list' and 'Wishlist' are matched automatically)."),
                             "found": 0,
+                            "hint": "If you are not sure which list the task is in, call search_tasks again WITHOUT list_name to search all lists.",
                         }));
                     }
                 }
@@ -1435,6 +1437,85 @@ async fn tool_search_tasks(state: &AppState, user_id: Uuid, args: &Value) -> Too
         .collect();
     let mut fields = Map::new();
     fields.insert("found".to_string(), json!(found.len()));
+
+    // A scoped search that matched nothing is where the model used to stop and
+    // report "I cannot find it in <list>", even when the list was only a
+    // format/example reference ("same format as the task wishlist in the
+    // wishlist list") or the user said the task lives in another list. Point
+    // to the matches outside the filtered list so the next round can act.
+    let scoped_name = list_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && resolved_list.is_some())
+        .map(str::to_string);
+    if found.is_empty() && !q_lower.is_empty() {
+        if let Some(lname) = scoped_name {
+            let mut tx = begin(state, user_id).await?;
+            let all_rows = ilike_search(
+                &mut *tx,
+                user_id,
+                &query,
+                parse_date_arg(date_from),
+                parse_date_arg(date_to),
+                priority_min,
+                priority_max,
+                None,
+                undated,
+                include_subtasks,
+                open_only,
+            )
+            .await
+            .unwrap_or_default();
+            let outside: Vec<&Task> = all_rows
+                .iter()
+                .filter(|t| t.list_id != resolved_list)
+                .take(5)
+                .collect();
+            let mut outside_items: Vec<Value> = Vec::new();
+            for t in outside {
+                let list_label: Option<String> = match t.list_id {
+                    Some(lid) => sql_query_scalar!(
+                        String,
+                        "SELECT name FROM lists WHERE id = $1 AND user_id = $2",
+                    )
+                    .bind(lid)
+                    .bind(user_id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .ok()
+                    .flatten(),
+                    None => None,
+                };
+                outside_items.push(json!({
+                    "id": t.id.to_string(),
+                    "title": t.title,
+                    "status": t.status,
+                    "priority": t.priority,
+                    "start_date": t.start_date.map(|d| d.to_string()),
+                    "due_date": t.due_date.map(|d| d.to_string()),
+                    "description": desc_snippet(t.description.as_deref()),
+                    "list_name": list_label.unwrap_or_else(|| "My Tasks".to_string()),
+                }));
+            }
+            tx.commit().await.map_err(db_err)?;
+            fields.insert("searched_list".to_string(), json!(lname));
+            if outside_items.is_empty() {
+                fields.insert(
+                    "hint".to_string(),
+                    json!(format!(
+                        "0 matches in list '{lname}'. That searched only that list. If the user did not explicitly restrict the search to '{lname}' (for example it was only a format/template reference), call search_tasks again WITHOUT list_name across all lists before saying the task cannot be found."
+                    )),
+                );
+            } else {
+                fields.insert(
+                    "hint".to_string(),
+                    json!(format!(
+                        "0 matches in list '{lname}', but matching task(s) exist in another list (see other_list_matches). If the user did not explicitly restrict the search to '{lname}' (for example it was only a format/template reference), or says the task is in another list, use other_list_matches or call search_tasks again WITHOUT list_name to search all lists. Do NOT tell the user the task does not exist."
+                    )),
+                );
+                fields.insert("other_list_matches".to_string(), json!(outside_items));
+            }
+        }
+    }
     ok1(bounded_list_payload(
         fields,
         "tasks",
@@ -3129,10 +3210,11 @@ async fn tool_cancel_task_by_keywords(state: &AppState, user_id: Uuid, args: &Va
 
 async fn tool_get_subtasks(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
     let raw = args.get("task_id").cloned().unwrap_or(Value::Null);
-    let Some(task_id) = safe_uuid(&raw) else {
+    let mut tx = begin(state, user_id).await?;
+    let Some(task_id) = resolve_task_id(&mut *tx, user_id, &raw).await? else {
+        tx.rollback().await.ok();
         return ok_obj(json!({ "error": "Task not found" }));
     };
-    let mut tx = begin(state, user_id).await?;
     let Some(parent) = task::find_task(&mut *tx, task_id, user_id, false)
         .await
         .map_err(db_err)?
@@ -3167,14 +3249,19 @@ async fn tool_get_subtasks(state: &AppState, user_id: Uuid, args: &Value) -> Too
 }
 
 async fn tool_create_subtask(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
-    let raw = args.get("task_id").cloned().unwrap_or(Value::Null);
-    let Some(task_id) = safe_uuid(&raw) else {
-        return ok_obj(json!({ "error": "Task not found" }));
-    };
+    let raw = args
+        .get("task_id")
+        .or_else(|| args.get("parent_task_id"))
+        .cloned()
+        .unwrap_or(Value::Null);
     let title = arg_str(args, "title").unwrap_or("").to_string();
     let description = arg_str(args, "description").map(|s| s.to_string());
 
     let mut tx = begin(state, user_id).await?;
+    let Some(task_id) = resolve_task_id(&mut *tx, user_id, &raw).await? else {
+        tx.rollback().await.ok();
+        return ok_obj(json!({ "error": "Task not found" }));
+    };
     let Some(parent) = task::find_task(&mut *tx, task_id, user_id, false)
         .await
         .map_err(db_err)?
@@ -3435,10 +3522,11 @@ async fn tool_convert_description_to_subtasks(
     args: &Value,
 ) -> ToolResult {
     let raw = args.get("task_id").cloned().unwrap_or(Value::Null);
-    let Some(task_id) = safe_uuid(&raw) else {
+    let mut tx = begin(state, user_id).await?;
+    let Some(task_id) = resolve_task_id(&mut *tx, user_id, &raw).await? else {
+        tx.rollback().await.ok();
         return ok_obj(json!({ "error": "Task not found" }));
     };
-    let mut tx = begin(state, user_id).await?;
     let Some(parent) = task::find_task(&mut *tx, task_id, user_id, false)
         .await
         .map_err(db_err)?
@@ -3483,18 +3571,18 @@ async fn tool_convert_subtasks_to_description(
     args: &Value,
 ) -> ToolResult {
     let raw = args.get("task_id").cloned().unwrap_or(Value::Null);
-    let Some(task_id) = safe_uuid(&raw) else {
-        return ok_obj(json!({ "error": "Task not found" }));
-    };
     let mut tx = begin(state, user_id).await?;
-    if task::find_task(&mut *tx, task_id, user_id, false)
-        .await
-        .map_err(db_err)?
-        .is_none()
-    {
+    let Some(task_id) = resolve_task_id(&mut *tx, user_id, &raw).await? else {
         tx.rollback().await.ok();
         return ok_obj(json!({ "error": "Task not found" }));
-    }
+    };
+    let Some(parent) = task::find_task(&mut *tx, task_id, user_id, false)
+        .await
+        .map_err(db_err)?
+    else {
+        tx.rollback().await.ok();
+        return ok_obj(json!({ "error": "Task not found" }));
+    };
     let rows = sql_query!(
         "SELECT id, title FROM tasks WHERE parent_task_id = $1 AND user_id = $2 \
          AND deleted_at IS NULL ORDER BY sort_order, created_at",
@@ -3507,13 +3595,24 @@ async fn tool_convert_subtasks_to_description(
     let description: Option<String> = if rows.is_empty() {
         None
     } else {
+        let bullets = rows
+            .iter()
+            .map(|r| format!("- {}", r.get::<String, _>("title")))
+            .collect::<Vec<_>>()
+            .join("\n");
         Some(
-            rows.iter()
-                .map(|r| format!("- {}", r.get::<String, _>("title")))
-                .collect::<Vec<_>>()
-                .join("\n"),
+            match parent
+                .description
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(existing) => format!("{existing}\n\n{bullets}"),
+                None => bullets,
+            },
         )
     };
+    let subtask_count = rows.len();
     if !rows.is_empty() {
         let child_ids: Vec<Uuid> = rows.iter().map(|r| r.get::<Uuid, _>("id")).collect();
         sql_query!("DELETE FROM tasks WHERE id = ANY($1) AND user_id = $2")
@@ -3530,7 +3629,12 @@ async fn tool_convert_subtasks_to_description(
             .map_err(db_err)?;
     }
     tx.commit().await.map_err(db_err)?;
-    ok_obj(json!({ "converted": true, "description": description }))
+    ok_obj(json!({
+        "converted": true,
+        "task_id": task_id.to_string(),
+        "subtask_count": subtask_count,
+        "description": description,
+    }))
 }
 
 async fn tool_complete_task(state: &AppState, user_id: Uuid, args: &Value) -> ToolResult {
@@ -5687,6 +5791,134 @@ mod tests {
                 assert_eq!(due, None, "{title} must not move");
             }
         }
+
+        for sql in [
+            "DELETE FROM tasks WHERE user_id = $1",
+            "DELETE FROM lists WHERE user_id = $1",
+            "DELETE FROM users WHERE id = $1",
+        ] {
+            sql_query!(sql)
+                .bind(user.id)
+                .execute(&state.pool)
+                .await
+                .expect("cleanup");
+        }
+    }
+
+    #[tokio::test]
+    async fn scoped_search_zero_points_to_other_list_and_converts_subtasks_by_title() {
+        let Some(state) = live_state() else {
+            return;
+        };
+        let email = format!("rust-ai-cross-list-{}@test.local", Uuid::new_v4());
+        let user = crate::user::create_email_user(&state.pool, &email, "not-a-real-hash", None)
+            .await
+            .expect("create user");
+
+        let call = |id: &'static str, name: &'static str, args: Value| {
+            json!({
+                "id": id,
+                "function": { "name": name, "arguments": serde_json::to_string(&args).unwrap() },
+            })
+        };
+        let run = |calls: Vec<Value>| {
+            let state = &state;
+            let user_id = user.id;
+            async move {
+                let out = execute_tool_calls(state, user_id, &calls).await;
+                first_content(&out)
+            }
+        };
+
+        for list in ["Wishlist", "Other"] {
+            sql_query!("INSERT INTO lists (user_id, name, position) VALUES ($1, $2, 0)")
+                .bind(user.id)
+                .bind(list)
+                .execute(&state.pool)
+                .await
+                .expect("create list");
+        }
+        let reference = run(vec![call(
+            "c1",
+            "create_task",
+            json!({
+                "title": "Wishlist",
+                "list_name": "Wishlist",
+                "description": "- Example item"
+            }),
+        )])
+        .await;
+        assert_eq!(reference["created"], true, "reference: {reference}");
+        let target = run(vec![call(
+            "c2",
+            "create_task",
+            json!({
+                "title": "Order",
+                "list_name": "Other",
+                "description": "Notes:"
+            }),
+        )])
+        .await;
+        assert_eq!(target["created"], true, "target: {target}");
+        for step in ["Pick dates", "Book hotel"] {
+            let created = run(vec![call(
+                "c3",
+                "create_subtask",
+                json!({ "task_id": "Order", "title": step }),
+            )])
+            .await;
+            assert_eq!(created["created"], true, "subtask {step}: {created}");
+        }
+
+        // The reference list in "same format as the task wishlist in the
+        // wishlist list" is not a scope. A zero-result scoped search must point
+        // to the match in the other list instead of leaving the model to claim
+        // the task does not exist.
+        let scoped = run(vec![call(
+            "c4",
+            "search_tasks",
+            json!({ "query": "order", "list_name": "Wishlist" }),
+        )])
+        .await;
+        assert_eq!(scoped["found"], 0, "scoped: {scoped}");
+        assert_eq!(scoped["searched_list"], "Wishlist");
+        let hint = scoped["hint"].as_str().unwrap_or("");
+        assert!(hint.contains("another list"), "hint: {hint}");
+        let outside = scoped["other_list_matches"].as_array().unwrap();
+        assert_eq!(outside.len(), 1, "outside: {scoped}");
+        assert_eq!(outside[0]["title"], "Order");
+        assert_eq!(outside[0]["list_name"], "Other");
+
+        // The unscoped retry finds the target and subtask conversion accepts
+        // its exact title, keeping existing description text and order.
+        let found = run(vec![call(
+            "c5",
+            "search_tasks",
+            json!({ "query": "order" }),
+        )])
+        .await;
+        assert_eq!(found["found"], 1, "unscoped: {found}");
+        assert_eq!(found["tasks"][0]["title"], "Order");
+
+        let converted = run(vec![call(
+            "c6",
+            "convert_subtasks_to_description",
+            json!({ "task_id": "Order" }),
+        )])
+        .await;
+        assert_eq!(converted["converted"], true, "convert: {converted}");
+        assert_eq!(converted["subtask_count"], 2);
+        assert_eq!(
+            converted["description"],
+            "Notes:\n\n- Pick dates\n- Book hotel"
+        );
+        let leftovers = run(vec![call(
+            "c7",
+            "get_subtasks",
+            json!({ "task_id": "Order" }),
+        )])
+        .await;
+        assert_eq!(leftovers["count"], 0, "leftovers: {leftovers}");
 
         for sql in [
             "DELETE FROM tasks WHERE user_id = $1",

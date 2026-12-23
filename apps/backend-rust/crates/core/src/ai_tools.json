@@ -3,7 +3,7 @@
     "type": "function",
     "function": {
       "name": "search_tasks",
-      "description": "Search tasks by query string and optional date/priority/list filters. Returns parent tasks (not subtasks) by default - up to 250 matches with title, date, priority, status and description snippet. To include subtasks in results, set include_subtasks=true. To find only NOT-DONE / open tasks, set open_only=true and NEVER put words like 'not done' or 'open' in query (they would match titles/descriptions). The user cannot see ids - identify tasks to the user by title + date + description, never by id. If the result has a \"truncated\": true field, only the first part of the matches was returned and \"omitted\" says how many more exist - re-run this same search after acting on the shown ones to fetch the rest (relevant for sweeping all matching tasks). To collect ALL tasks matching a query (e.g. 'delete all tasks called work'), call with the query and NO date filters. The \"Inbox\" smart list is NOT a stored list: it is every task with no start_date and no due_date, so pass undated=true for it (NEVER search for the text \"inbox\" - that matches nothing). To scope to a named list, pass list_name (resolved case-insensitively, ignoring spaces/punctuation differences) instead of list_id; an unknown list_name returns an error instead of silently searching every list.",
+      "description": "Search tasks by query string and optional date/priority/list filters. Returns parent tasks (not subtasks) by default - up to 250 matches with title, date, priority, status and description snippet. To include subtasks in results, set include_subtasks=true. To find only NOT-DONE / open tasks, set open_only=true and NEVER put words like 'not done' or 'open' in query (they would match titles/descriptions). The user cannot see ids - identify tasks to the user by title + date + description, never by id. If the result has a \"truncated\": true field, only the first part of the matches was returned and \"omitted\" says how many more exist - re-run this same search after acting on the shown ones to fetch the rest (relevant for sweeping all matching tasks). To collect ALL tasks matching a query (e.g. 'delete all tasks called work'), call with the query and NO date filters. The \"Inbox\" smart list is NOT a stored list: it is every task with no start_date and no due_date, so pass undated=true for it (NEVER search for the text \"inbox\" - that matches nothing). To scope to a named list, pass list_name (resolved case-insensitively, ignoring spaces/punctuation differences) instead of list_id; an unknown list_name returns an error instead of silently searching every list. Only pass list_name when the user explicitly wants the search limited to that list: a list mentioned only as a format/example/template source is NOT a scope. If a list-scoped search returns 0 matches (or an unknown list error) and the user did not restrict the search to that list, or says the task is in another list, call search_tasks again WITHOUT list_name across all lists before reporting the task is missing; the result's hint/other_list_matches point to matches outside the filtered list.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -657,7 +657,7 @@
     "type": "function",
     "function": {
       "name": "get_subtasks",
-      "description": "List the subtasks (child tasks) of a task, with status, priority and order",
+      "description": "List the subtasks (child tasks) of a task, with status, priority and order. task_id accepts the task UUID or its exact title.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -675,7 +675,7 @@
     "type": "function",
     "function": {
       "name": "create_subtask",
-      "description": "Create ONE subtask (child task) under a parent task. parent_task_id MUST be the parent UUID from search_tasks or get_subtasks, not the title. To break a task into steps, call search_tasks first, then call create_subtask once per step in the same turn.",
+      "description": "Create ONE subtask (child task) under a parent task. task_id accepts the parent task UUID from search_tasks/get_subtasks OR its exact title. To break a task into steps, call search_tasks first, then call create_subtask once per step in the same turn.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -791,7 +791,7 @@
     "type": "function",
     "function": {
       "name": "convert_description_to_subtasks",
-      "description": "Split a task's description into subtasks (one per bullet/line), clearing the description",
+      "description": "Split a task's description into subtasks (one per bullet/line), clearing the description. task_id accepts the task UUID or its exact title.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -809,7 +809,7 @@
     "type": "function",
     "function": {
       "name": "convert_subtasks_to_description",
-      "description": "Collapse a task's subtasks back into a markdown description, deleting the subtasks",
+      "description": "Collapse a task's subtasks back into a markdown description (\"- item\" bullet lines in their current order, appended after any existing description text) and delete the subtasks. Use this to move all subtasks of a task into its description. task_id accepts the task UUID or its exact title. To match another task's format, inspect that reference task with get_task_details and update_task fields.description if needed.",
       "parameters": {
         "type": "object",
         "properties": {
