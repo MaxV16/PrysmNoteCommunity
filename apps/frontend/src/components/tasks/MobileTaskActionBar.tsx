@@ -6,6 +6,7 @@ import { useTasks } from "@/hooks/useTasks";
 import { useBatchDelete } from "@/hooks/useBatchDelete";
 import { useBoardSections } from "@/hooks/useBoardSections";
 import { api } from "@/lib/api";
+import { getDefaultListId } from "@/lib/lists";
 import { buildDuplicatePayload } from "@/components/tasks/task-duplicate";
 import { normalizePriority, type PriorityTier } from "@/lib/priority";
 import { PriorityMenuOptions } from "./PrioritySignal";
@@ -36,9 +37,11 @@ export function MobileTaskActionBar({ sectionKind = "timeline" }: MobileTaskActi
   const { createTask, updateTask } = useTasks();
   const { softDeleteWithUndo } = useBatchDelete();
   const activeListId = useAppStore((s) => s.activeListId);
+  const lists = useAppStore((s) => s.lists);
+  const timelineListId = activeListId ?? getDefaultListId(lists);
   const { sections } = useBoardSections(
     sectionKind ?? "timeline",
-    sectionKind === "timeline" ? activeListId : null
+    sectionKind === "timeline" ? timelineListId : null
   );
   const { showToast } = useToast();
   const [mode, setMode] = useState<BarMode>("actions");

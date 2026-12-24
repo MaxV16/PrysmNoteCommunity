@@ -20,6 +20,12 @@ use crate::error::ApiError;
 /// Default list created on demand for a user with no explicit list.
 pub const DEFAULT_LIST_NAME: &str = "My Tasks";
 
+/// Whether a name is reserved for the default list. Case-insensitive and
+/// trimmed so a renamed or imported list cannot shadow "My Tasks".
+pub fn is_reserved_list_name(name: &str) -> bool {
+    name.trim().eq_ignore_ascii_case(DEFAULT_LIST_NAME)
+}
+
 /// Valid task statuses, matching the Postgres `task_status` enum values.
 pub const STATUSES: [&str; 5] = ["backlog", "todo", "in_progress", "done", "cancelled"];
 
@@ -263,8 +269,8 @@ pub fn validate_order(
 /// Resolve (or lazily create) the user's default list.
 pub async fn default_list_id(conn: &mut PgConnection, user_id: Uuid) -> Result<Uuid, sqlx::Error> {
     let existing: Option<Uuid> = sql_query_scalar_infer!(
-        "SELECT id FROM lists WHERE user_id = $1 AND name = $2 \
-         ORDER BY position, created_at LIMIT 1",
+        "SELECT id FROM lists WHERE user_id = $1 AND lower(btrim(name)) = lower($2) \
+         ORDER BY (name = $2) DESC, position, created_at, id LIMIT 1",
     )
     .bind(user_id)
     .bind(DEFAULT_LIST_NAME)

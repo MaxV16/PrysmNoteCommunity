@@ -250,6 +250,198 @@ ON CONFLICT DO NOTHING;
 ALTER TABLE public.task_tags FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.tasks FORCE ROW LEVEL SECURITY;
 
+-- Default list consolidation. The unfiltered "no list selected" view is now
+-- the user's default "My Tasks" list, so every task, timeline section and
+-- recurrence template/occurrence that lived outside a list (list_id IS NULL)
+-- and every task/section on a legacy duplicate "My Tasks" list is merged into
+-- the one canonical "My Tasks" row. The merge is idempotent and preserves all
+-- rows: tasks move list, timeline sections move list and keep their ids,
+-- duplicate lists are deleted only after their tasks/sections/preferences
+-- point at the canonical default. Runs with FORCE RLS cleared for the bulk
+-- pass and restores it in the same transaction.
+ALTER TABLE public.lists NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.tasks NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.board_sections NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.user_preferences NO FORCE ROW LEVEL SECURITY;
+
+INSERT INTO public.lists (user_id, name, position)
+SELECT u.id, 'My Tasks',
+       COALESCE((SELECT MAX(l.position) + 1 FROM public.lists l WHERE l.user_id = u.id), 0)
+  FROM public.users u
+ WHERE (EXISTS (SELECT 1 FROM public.tasks t WHERE t.user_id = u.id)
+        OR EXISTS (SELECT 1 FROM public.lists l WHERE l.user_id = u.id))
+   AND NOT EXISTS (
+       SELECT 1 FROM public.lists l
+        WHERE l.user_id = u.id AND lower(btrim(l.name)) = 'my tasks'
+   );
+
+CREATE TEMP TABLE _prysm_default_lists ON COMMIT DROP AS
+SELECT DISTINCT ON (l.user_id) l.user_id, l.id AS default_id
+  FROM public.lists l
+ WHERE lower(btrim(l.name)) = 'my tasks'
+ ORDER BY l.user_id, (l.name = 'My Tasks') DESC, l.position, l.created_at, l.id;
+
+CREATE TEMP TABLE _prysm_duplicate_default_lists ON COMMIT DROP AS
+SELECT l.id AS list_id, l.user_id, d.default_id
+  FROM public.lists l
+  JOIN _prysm_default_lists d ON d.user_id = l.user_id
+ WHERE l.id <> d.default_id
+   AND lower(btrim(l.name)) = 'my tasks';
+
+UPDATE public.lists l
+   SET name = 'My Tasks'
+  FROM _prysm_default_lists d
+ WHERE l.id = d.default_id
+   AND l.name <> 'My Tasks';
+
+UPDATE public.tasks t
+   SET list_id = d.default_id
+  FROM _prysm_default_lists d
+ WHERE t.user_id = d.user_id
+   AND (t.list_id IS NULL
+        OR EXISTS (
+            SELECT 1 FROM _prysm_duplicate_default_lists du
+             WHERE du.user_id = t.user_id AND du.list_id = t.list_id
+        ));
+
+UPDATE public.board_sections b
+   SET list_id = d.default_id
+  FROM _prysm_default_lists d
+ WHERE b.user_id = d.user_id
+   AND ((b.kind = 'timeline' AND b.list_id IS NULL)
+        OR EXISTS (
+            SELECT 1 FROM _prysm_duplicate_default_lists du
+             WHERE du.user_id = b.user_id AND du.list_id = b.list_id
+        ));
+
+WITH ranked AS (
+    SELECT b.id,
+           (row_number() OVER (
+               PARTITION BY b.user_id, b.kind, b.list_id
+               ORDER BY b.position, b.created_at, b.id
+           ) - 1)::int AS position
+      FROM public.board_sections b
+      JOIN _prysm_default_lists d
+        ON d.user_id = b.user_id AND d.default_id = b.list_id
+)
+UPDATE public.board_sections b
+   SET position = r.position
+  FROM ranked r
+ WHERE b.id = r.id AND b.position <> r.position;
+
+DELETE FROM public.lists l
+USING _prysm_duplicate_default_lists du
+WHERE l.id = du.list_id;
+
+UPDATE public.user_preferences p
+   SET value = to_json(du.default_id::text), updated_at = now()
+  FROM _prysm_duplicate_default_lists du
+ WHERE p.user_id = du.user_id
+   AND p.key IN ('active_list', 'default_list')
+   AND json_typeof(p.value) = 'string'
+   AND (p.value::jsonb #>> '{}') = du.list_id::text;
+
+DO $$
+DECLARE
+    pref RECORD;
+    du RECORD;
+    val_json jsonb;
+    existing jsonb;
+BEGIN
+    FOR pref IN
+        SELECT p.id, p.user_id, p.value::jsonb AS val
+          FROM public.user_preferences p
+         WHERE p.key = 'list_views'
+           AND json_typeof(p.value) = 'object'
+           AND EXISTS (
+               SELECT 1 FROM _prysm_duplicate_default_lists d
+                WHERE d.user_id = p.user_id
+           )
+    LOOP
+        val_json := pref.val;
+        FOR du IN
+            SELECT d.list_id, d.default_id
+              FROM _prysm_duplicate_default_lists d
+             WHERE d.user_id = pref.user_id
+        LOOP
+            IF val_json ? du.list_id::text THEN
+                existing := val_json -> du.list_id::text;
+                val_json := val_json - du.list_id::text;
+                IF NOT (val_json ? du.default_id::text) THEN
+                    val_json := jsonb_set(val_json, ARRAY[du.default_id::text], existing, true);
+                END IF;
+            END IF;
+        END LOOP;
+        UPDATE public.user_preferences
+           SET value = val_json::json, updated_at = now()
+         WHERE id = pref.id;
+    END LOOP;
+END $$;
+
+DO $$
+DECLARE
+    pref RECORD;
+    section_json jsonb;
+    updated_section jsonb;
+    next_sections jsonb;
+    next_ids jsonb;
+    raw_id text;
+    mapped_id text;
+    seen text[];
+BEGIN
+    FOR pref IN
+        SELECT p.id, p.user_id, p.value::jsonb AS val
+          FROM public.user_preferences p
+         WHERE p.key = 'list_sections'
+           AND json_typeof(p.value) = 'object'
+           AND EXISTS (
+               SELECT 1 FROM _prysm_duplicate_default_lists d
+                WHERE d.user_id = p.user_id
+           )
+    LOOP
+        IF jsonb_typeof(pref.val -> 'sections') <> 'array' THEN
+            CONTINUE;
+        END IF;
+        next_sections := '[]'::jsonb;
+        FOR section_json IN
+            SELECT value FROM jsonb_array_elements(pref.val -> 'sections')
+        LOOP
+            updated_section := section_json;
+            IF jsonb_typeof(updated_section -> 'listIds') = 'array' THEN
+                seen := ARRAY[]::text[];
+                next_ids := '[]'::jsonb;
+                FOR raw_id IN
+                    SELECT value FROM jsonb_array_elements_text(updated_section -> 'listIds')
+                LOOP
+                    SELECT d.default_id::text INTO mapped_id
+                      FROM _prysm_duplicate_default_lists d
+                     WHERE d.user_id = pref.user_id AND d.list_id::text = raw_id
+                     LIMIT 1;
+                    IF mapped_id IS NULL THEN
+                        mapped_id := raw_id;
+                    END IF;
+                    IF NOT (mapped_id = ANY(seen)) THEN
+                        seen := array_append(seen, mapped_id);
+                        next_ids := next_ids || to_jsonb(mapped_id);
+                    END IF;
+                    mapped_id := NULL;
+                END LOOP;
+                updated_section := jsonb_set(updated_section, '{listIds}', next_ids);
+            END IF;
+            next_sections := next_sections || jsonb_build_array(updated_section);
+        END LOOP;
+        UPDATE public.user_preferences
+           SET value = jsonb_set(pref.val, '{sections}', next_sections)::json,
+               updated_at = now()
+         WHERE id = pref.id;
+    END LOOP;
+END $$;
+
+ALTER TABLE public.user_preferences FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.board_sections FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.tasks FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.lists FORCE ROW LEVEL SECURITY;
+
 -- Refresh-token rotation lineage. Only the SHA-256 hash of each token is
 -- stored (never the raw token); `family_id` groups every rotation of one login
 -- so reuse of a rotated token can revoke the lineage. No RLS: the refresh path
@@ -468,5 +660,30 @@ mod tests {
     fn notes_primary_key_is_scoped_to_the_user() {
         assert!(CORE_SCHEMA_SQL.contains("ADD CONSTRAINT notes_pkey PRIMARY KEY (user_id, id)"));
         assert!(CORE_MIGRATIONS_SQL.contains("PRIMARY KEY (user_id, id)"));
+    }
+
+    /// The boot migration merges legacy unlisted/duplicate-default data into the
+    /// canonical My Tasks list, preserves timeline sections and recurrence rows,
+    /// and restores FORCE RLS on every table it touched.
+    #[test]
+    fn default_list_merge_is_an_idempotent_boot_migration() {
+        for needle in [
+            "CREATE TEMP TABLE _prysm_default_lists ON COMMIT DROP",
+            "CREATE TEMP TABLE _prysm_duplicate_default_lists ON COMMIT DROP",
+            "UPDATE public.tasks t",
+            "SET list_id = d.default_id",
+            "b.kind = 'timeline' AND b.list_id IS NULL",
+            "p.key IN ('active_list', 'default_list')",
+            "p.key = 'list_views'",
+            "p.key = 'list_sections'",
+            "DELETE FROM public.lists l",
+        ] {
+            assert!(CORE_MIGRATIONS_SQL.contains(needle), "missing {needle}");
+        }
+        assert!(
+            CORE_MIGRATIONS_SQL.contains("ALTER TABLE public.lists NO FORCE ROW LEVEL SECURITY")
+        );
+        assert!(CORE_MIGRATIONS_SQL.contains("ALTER TABLE public.lists FORCE ROW LEVEL SECURITY"));
+        assert!(!CORE_MIGRATIONS_SQL.chars().any(|c| c == '\u{2014}'));
     }
 }

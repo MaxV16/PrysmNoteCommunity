@@ -43,6 +43,7 @@ import { usePreferencesStore } from "@/stores/preferences-store";
 import { useStickyBoard } from "@/components/sticky/StickyNoteBoard";
 import { useIsMobileOS } from "@/lib/use-is-mobile-os";
 import { matchesSearchQuery } from "@/lib/task-search";
+import { getDefaultListId } from "@/lib/lists";
 import { applyNavFilter, navFilterLabel } from "@/lib/task-filters";
 import { useVisibleTasks } from "@/hooks/useVisibleTasks";
 import { applyMoveDays, applyResizeDays } from "@/lib/timeline-drag";
@@ -96,6 +97,8 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
   const setSearchQuery = useAppStore((s) => s.setSearchQuery);
   const activeListId = useAppStore((s) => s.activeListId);
   const lists = useAppStore((s) => s.lists);
+  const defaultListId = getDefaultListId(lists);
+  const timelineListId = activeListId ?? defaultListId;
   const { days, visibleRange, sliceStart, moveSlice, today, zoom, zoomIn, zoomOut, resetZoom } = useTimeline();
   const { createTask, persistTask, fetchRange, fetchTasks } = useTasks();
   const { busy: batchDeleting, softDeleteWithUndo } = useBatchDelete();
@@ -166,7 +169,7 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
     renameSection: renameTimelineSection,
     removeSection: removeTimelineSection,
     moveSection: moveTimelineSection,
-  } = useBoardSections("timeline", activeListId);
+  } = useBoardSections("timeline", timelineListId);
   const [sectionCollapsed, setSectionCollapsed] = useState<Record<string, boolean>>({});
   const toggleSection = useCallback((id: string) => {
     setSectionCollapsed((prev) => ({ ...prev, [id]: !(prev[id] ?? false) }));
@@ -1076,9 +1079,14 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
       // explicitly picked a different list (the dropdown choice always wins).
       // Otherwise the backend assigns the default "My Tasks" list.
       try {
+        const createStore = useAppStore.getState();
         const created = await createTask({
           ...data,
-          list_id: data.list_id ?? useAppStore.getState().activeListId ?? undefined,
+          list_id:
+            data.list_id ??
+            createStore.activeListId ??
+            getDefaultListId(createStore.lists) ??
+            undefined,
         });
         // A newly created task must be visible right away. If the active filter,
         // search, or tag would hide it, relax that filter so it shows up instead
@@ -1192,10 +1200,11 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
     actionError: batchActionError,
   } = useSelectionBatchActions(timelineSections);
 
+  const badgeListId = activeListId ?? (navFilter === null ? defaultListId : null);
   const filterBadge = navFilter
     ? navFilterLabel(navFilter)
-    : activeListId
-      ? lists.find((l) => l.id === activeListId)?.name || null
+    : badgeListId
+      ? lists.find((l) => l.id === badgeListId)?.name || null
       : null;
 
   const hasTasks = visibleTasks.length > 0;
@@ -1267,9 +1276,16 @@ export function TimelineView({ onToggleRight, onOpenSidebar, viewMode, onViewMod
             </span>
             <button
               onClick={() => {
-                setNavFilter(null);
                 const store = useAppStore.getState();
-                store.setActiveListId(null);
+                const defaultId = getDefaultListId(store.lists);
+                if (store.navFilter) {
+                  store.setNavFilter(null);
+                  store.setActiveListId(defaultId);
+                } else if (store.activeListId !== defaultId) {
+                  store.setActiveListId(defaultId);
+                }
+                // Clearing never removes the default My Tasks list; it only
+                // clears the tag/search and returns other scopes to My Tasks.
                 store.setSelectedTagId(null);
                 store.setSearchQuery("");
               }}

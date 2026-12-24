@@ -21,18 +21,18 @@ import { usePreferencesStore } from "@/stores/preferences-store";
 import {
   PREF_LIST_SECTIONS,
   PREF_DEFAULT_LIST,
+  DEFAULT_LANDING_MY_TASKS,
   readDefaultList,
   readListSections,
   type ListSection,
   type ListSectionsConfig,
 } from "@/lib/preferences";
+import { getDefaultListId } from "@/lib/lists";
 import { ContextMenu, ContextMenuItem } from "@/components/ui/ContextMenu";
 import { useToast } from "@/lib/toast-context";
 import { TrashView } from "@/components/trash/TrashView";
 import type { WorkspaceView } from "@/components/layout/AppShell";
 import type { TaskList } from "@/types/task";
-
-const DEFAULT_LIST_NAME = "My Tasks";
 
 interface SidebarListsProps {
   view: WorkspaceView;
@@ -96,6 +96,7 @@ function ListRow({
   name,
   count,
   isActive,
+  isDefault,
   isDefaultLanding,
   onSelect,
   onRename,
@@ -106,6 +107,7 @@ function ListRow({
   name: string;
   count: number;
   isActive: boolean;
+  isDefault?: boolean;
   isDefaultLanding?: boolean;
   onSelect: () => void;
   onRename: (name: string) => Promise<void>;
@@ -116,9 +118,8 @@ function ListRow({
   const [value, setValue] = useState(name);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  // The default list is the home for new tasks and the reassignment target when
-  // another list is deleted, so it is permanent: no rename, no delete.
-  const isDefault = name === DEFAULT_LIST_NAME;
+  // Only the canonical default list is permanent. Legacy duplicate rows named
+  // "My Tasks" stay editable and deletable so they can be cleaned up.
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: `${LIST_PREFIX}${id}`,
   });
@@ -238,6 +239,7 @@ function SectionBlock({
   view,
   activeListId,
   defaultList,
+  defaultListId,
   onSelectList,
   onRenameList,
   onDeleteList,
@@ -252,6 +254,7 @@ function SectionBlock({
   view: WorkspaceView;
   activeListId: string | null;
   defaultList: string;
+  defaultListId: string | null;
   onSelectList: (id: string) => void;
   onRenameList: (id: string, name: string) => Promise<void>;
   onDeleteList: (id: string) => Promise<void>;
@@ -373,7 +376,11 @@ function SectionBlock({
                 name={list.name}
                 count={counts.get(list.id) || 0}
                 isActive={view === "timeline" && activeListId === list.id}
-                isDefaultLanding={defaultList === list.id}
+                isDefault={list.id === defaultListId}
+                isDefaultLanding={
+                  defaultList === list.id ||
+                  (list.id === defaultListId && defaultList === DEFAULT_LANDING_MY_TASKS)
+                }
                 onSelect={() => onSelectList(list.id)}
                 onRename={(name) => onRenameList(list.id, name)}
                 onDelete={() => onDeleteList(list.id)}
@@ -402,9 +409,11 @@ function UngroupedArea({ children }: { children: React.ReactNode }) {
 export function SidebarLists({ view, onSelectView }: SidebarListsProps) {
   const tasks = useAppStore((s) => s.tasks);
   const activeListId = useAppStore((s) => s.activeListId);
+  const navFilter = useAppStore((s) => s.navFilter);
   const setActiveListId = useAppStore((s) => s.setActiveListId);
   const setNavFilter = useAppStore((s) => s.setNavFilter);
   const { lists, createList, renameList, deleteList } = useLists();
+  const defaultListId = getDefaultListId(lists);
   const { showToast } = useToast();
   const rawDefaultList = usePreferencesStore((s) => s.prefs[PREF_DEFAULT_LIST]);
   const defaultList =
@@ -441,7 +450,8 @@ export function SidebarLists({ view, onSelectView }: SidebarListsProps) {
   const counts = new Map<string, number>();
   for (const t of tasks) {
     if (t.status === "done" || t.status === "cancelled") continue;
-    if (t.list_id) counts.set(t.list_id, (counts.get(t.list_id) || 0) + 1);
+    const listId = t.list_id ?? defaultListId;
+    if (listId) counts.set(listId, (counts.get(listId) || 0) + 1);
   }
 
   const grouped = new Set(sections.flatMap((s) => s.listIds));
@@ -452,9 +462,16 @@ export function SidebarLists({ view, onSelectView }: SidebarListsProps) {
   };
 
   const selectList = (id: string | null) => {
+    if (!id) return;
     if (view !== "timeline") onSelectView("timeline");
     setNavFilter(null);
-    setActiveListId(activeListId === id ? null : id);
+    if (activeListId === id && id !== defaultListId) {
+      // Clicking another active list returns to My Tasks; the default list
+      // never toggles off into an unfiltered all-tasks view.
+      setActiveListId(defaultListId);
+    } else if (activeListId !== id) {
+      setActiveListId(id);
+    }
   };
 
   const handleListContextMenu = (id: string, name: string, x: number, y: number) => {
@@ -510,8 +527,8 @@ export function SidebarLists({ view, onSelectView }: SidebarListsProps) {
 
   const handleDelete = async (id: string) => {
     const list = lists.find((l) => l.id === id);
-    if (list && list.name === DEFAULT_LIST_NAME) {
-      showToast(`"${DEFAULT_LIST_NAME}" can't be deleted`, "error");
+    if (list && id === defaultListId) {
+      showToast(`"${list.name}" can't be deleted`, "error");
       return;
     }
     if (list && !window.confirm(`Delete "${list.name}"? Its tasks move to My Tasks.`)) return;
@@ -602,6 +619,8 @@ export function SidebarLists({ view, onSelectView }: SidebarListsProps) {
     : null;
 
   const hasSections = sections.length > 0;
+  // With no smart filter active, a null active list means the default list.
+  const effectiveActiveListId = navFilter ? null : activeListId ?? defaultListId;
 
   return (
     <>
@@ -671,8 +690,9 @@ export function SidebarLists({ view, onSelectView }: SidebarListsProps) {
                   lists={lists}
                   counts={counts}
                   view={view}
-                  activeListId={activeListId}
+                  activeListId={effectiveActiveListId}
                   defaultList={defaultList}
+                  defaultListId={defaultListId}
                   onSelectList={selectList}
                   onRenameList={renameList}
                   onDeleteList={handleDelete}
@@ -694,8 +714,13 @@ export function SidebarLists({ view, onSelectView }: SidebarListsProps) {
                         id={list.id}
                         name={list.name}
                         count={counts.get(list.id) || 0}
-                        isActive={view === "timeline" && activeListId === list.id}
-                        isDefaultLanding={defaultList === list.id}
+                        isActive={view === "timeline" && effectiveActiveListId === list.id}
+                        isDefault={list.id === defaultListId}
+                        isDefaultLanding={
+                          defaultList === list.id ||
+                          (list.id === defaultListId &&
+                            defaultList === DEFAULT_LANDING_MY_TASKS)
+                        }
                         onSelect={() => selectList(list.id)}
                         onRename={(name) => renameList(list.id, name)}
                         onDelete={() => handleDelete(list.id)}
@@ -711,8 +736,13 @@ export function SidebarLists({ view, onSelectView }: SidebarListsProps) {
                     id={list.id}
                     name={list.name}
                     count={counts.get(list.id) || 0}
-                    isActive={view === "timeline" && activeListId === list.id}
-                    isDefaultLanding={defaultList === list.id}
+                    isActive={view === "timeline" && effectiveActiveListId === list.id}
+                    isDefault={list.id === defaultListId}
+                    isDefaultLanding={
+                      defaultList === list.id ||
+                      (list.id === defaultListId &&
+                        defaultList === DEFAULT_LANDING_MY_TASKS)
+                    }
                     onSelect={() => selectList(list.id)}
                     onRename={(name) => renameList(list.id, name)}
                     onDelete={() => handleDelete(list.id)}

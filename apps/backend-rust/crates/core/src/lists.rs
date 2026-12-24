@@ -19,7 +19,7 @@ use crate::auth::{self, AuthUser};
 use crate::compat::DateTime;
 use crate::db;
 use crate::error::ApiError;
-use crate::task::DEFAULT_LIST_NAME;
+use crate::task::is_reserved_list_name;
 use crate::AppState;
 
 const LIST_NAME_MAX: usize = 200;
@@ -78,20 +78,18 @@ fn require_uuid(value: &str) -> Result<Uuid, ApiError> {
     Uuid::parse_str(value).map_err(|_| ApiError::NotFound("Invalid id".to_string()))
 }
 
-fn list_json(row: &sqlx::postgres::PgRow) -> Value {
+fn list_json(row: &sqlx::postgres::PgRow, default_id: Uuid) -> Value {
     let created: Option<DateTime> = row.try_get("created_at").unwrap();
     let updated: Option<DateTime> = row.try_get("updated_at").unwrap();
+    let id: Uuid = row.try_get("id").unwrap();
     json!({
-        "id": row.try_get::<Uuid, _>("id").unwrap().to_string(),
+        "id": id.to_string(),
         "name": row.try_get::<String, _>("name").unwrap(),
         "position": row.try_get::<i32, _>("position").unwrap(),
+        "is_default": id == default_id,
         "created_at": created.map(|d| d.to_rfc3339()),
         "updated_at": updated.map(|d| d.to_rfc3339()),
     })
-}
-
-fn default_list_name(name: &str) -> bool {
-    name == DEFAULT_LIST_NAME
 }
 
 async fn get_owned_list(
@@ -123,7 +121,7 @@ async fn list_lists(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    crate::task::default_list_id(&mut *tx, user.user_id)
+    let default_id = crate::task::default_list_id(&mut *tx, user.user_id)
         .await
         .map_err(db_error)?;
     let rows = sql_query!(
@@ -134,7 +132,7 @@ async fn list_lists(
     .fetch_all(&mut *tx)
     .await
     .map_err(db_error)?;
-    let out: Vec<Value> = rows.iter().map(list_json).collect();
+    let out: Vec<Value> = rows.iter().map(|row| list_json(row, default_id)).collect();
     tx.commit().await.map_err(db_error)?;
     let value = Value::Array(out);
     crate::cache::cache_set(&state.cache, &key, &value, LISTS_CACHE_TTL).await;
@@ -156,8 +154,16 @@ async fn create_list(
             "Name must be at most 200 characters".to_string(),
         ));
     }
+    if is_reserved_list_name(&name) {
+        return Err(ApiError::Unprocessable(
+            "\"My Tasks\" is reserved for the default list".to_string(),
+        ));
+    }
     let mut tx = state.pool.begin().await.map_err(db_error)?;
     db::set_rls_user(&mut *tx, user.user_id, "")
+        .await
+        .map_err(db_error)?;
+    let default_id = crate::task::default_list_id(&mut *tx, user.user_id)
         .await
         .map_err(db_error)?;
     let count: i64 = sql_query_scalar_infer!("SELECT COUNT(*) FROM lists WHERE user_id = $1")
@@ -184,7 +190,7 @@ async fn create_list(
     .fetch_one(&mut *tx)
     .await
     .map_err(db_error)?;
-    let out = list_json(&row);
+    let out = list_json(&row, default_id);
     tx.commit().await.map_err(db_error)?;
     invalidate_lists(&state, user.user_id).await;
     Ok(Json(out))
@@ -214,21 +220,29 @@ async fn update_list(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let Some(row) = get_owned_list(&mut *tx, list_id, user.user_id)
+    let Some(_row) = get_owned_list(&mut *tx, list_id, user.user_id)
         .await
         .map_err(db_error)?
     else {
         return Err(ApiError::NotFound("List not found".to_string()));
     };
-    let current_name: String = row.try_get("name").unwrap();
-    if req.name.is_some() && default_list_name(&current_name) {
+    let default_id = crate::task::default_list_id(&mut *tx, user.user_id)
+        .await
+        .map_err(db_error)?;
+    if req.name.is_some() && list_id == default_id {
         return Err(ApiError::Forbidden(
             "The default \"My Tasks\" list cannot be renamed".to_string(),
         ));
     }
     if let Some(name) = &req.name {
+        let trimmed = name.trim();
+        if is_reserved_list_name(trimmed) {
+            return Err(ApiError::Unprocessable(
+                "\"My Tasks\" is reserved for the default list".to_string(),
+            ));
+        }
         sql_query!("UPDATE lists SET name = $1 WHERE id = $2")
-            .bind(name)
+            .bind(trimmed)
             .bind(list_id)
             .execute(&mut *tx)
             .await
@@ -246,7 +260,7 @@ async fn update_list(
         .await
         .map_err(db_error)?
         .expect("list row still present");
-    let out = list_json(&row);
+    let out = list_json(&row, default_id);
     tx.commit().await.map_err(db_error)?;
     invalidate_lists(&state, user.user_id).await;
     Ok(Json(out))
@@ -263,21 +277,20 @@ async fn delete_list(
     db::set_rls_user(&mut *tx, user.user_id, "")
         .await
         .map_err(db_error)?;
-    let Some(row) = get_owned_list(&mut *tx, list_id, user.user_id)
+    let default_id = crate::task::default_list_id(&mut *tx, user.user_id)
+        .await
+        .map_err(db_error)?;
+    let Some(_row) = get_owned_list(&mut *tx, list_id, user.user_id)
         .await
         .map_err(db_error)?
     else {
         return Err(ApiError::NotFound("List not found".to_string()));
     };
-    let current_name: String = row.try_get("name").unwrap();
-    if default_list_name(&current_name) {
+    if list_id == default_id {
         return Err(ApiError::Forbidden(
             "The default \"My Tasks\" list cannot be deleted".to_string(),
         ));
     }
-    let default_id = crate::task::default_list_id(&mut *tx, user.user_id)
-        .await
-        .map_err(db_error)?;
     sql_query!("UPDATE tasks SET list_id = $1 WHERE list_id = $2 AND user_id = $3")
         .bind(default_id)
         .bind(list_id)
@@ -393,6 +406,7 @@ mod tests {
             .unwrap()
             .clone();
         let default_id = default["id"].as_str().unwrap().to_string();
+        assert_eq!(default["is_default"], true);
 
         // default list cannot be renamed or deleted
         let res = call(
@@ -415,6 +429,17 @@ mod tests {
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
 
         // create + delete a normal list
+        // duplicate default names are rejected on create and rename
+        let res = call(
+            app.clone(),
+            "POST",
+            "/api/lists",
+            &token,
+            Some(json!({ "name": "My Tasks" })),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
         let res = call(
             app.clone(),
             "POST",
@@ -424,7 +449,18 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), StatusCode::OK);
-        let work_id = body_json(res).await["id"].as_str().unwrap().to_string();
+        let created = body_json(res).await;
+        assert_eq!(created["is_default"], false);
+        let work_id = created["id"].as_str().unwrap().to_string();
+        let res = call(
+            app.clone(),
+            "PATCH",
+            &format!("/api/lists/{work_id}"),
+            &token,
+            Some(json!({ "name": " my tasks " })),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let res = call(
             app.clone(),
             "DELETE",
@@ -434,6 +470,34 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), StatusCode::OK);
+
+        // A legacy duplicate "My Tasks" row is ordinary: it can be deleted and
+        // its tasks move to the canonical default instead of being protected.
+        let dup_id: Uuid = sql_query_scalar_infer!(
+            "INSERT INTO lists (user_id, name, position) VALUES ($1, 'My Tasks', 99) RETURNING id",
+        )
+        .bind(user.id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+        invalidate_lists(&state, user.id).await;
+        let res = call(
+            app.clone(),
+            "DELETE",
+            &format!("/api/lists/{dup_id}"),
+            &token,
+            None,
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let remaining: i64 = sql_query_scalar_infer!(
+            "SELECT COUNT(*) FROM lists WHERE user_id = $1 AND name = 'My Tasks'",
+        )
+        .bind(user.id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+        assert_eq!(remaining, 1);
 
         sql_query!("DELETE FROM users WHERE id = $1")
             .bind(user.id)

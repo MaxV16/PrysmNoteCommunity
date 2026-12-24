@@ -7,6 +7,7 @@ import {
   PREF_NAV_FILTER,
   PREF_SEARCH_QUERY,
   PREF_SELECTED_TAG,
+  DEFAULT_LANDING_MY_TASKS,
   getPrefSync,
   isNavDefault,
   readDefaultList,
@@ -51,7 +52,11 @@ export function useFilterPersistence(enabled = true): void {
     // applies when neither the nav filter nor the active list was ever saved.
     if (nav === MISSING && list === MISSING) {
       const def = readDefaultList();
-      if (isNavDefault(def)) {
+      if (def === DEFAULT_LANDING_MY_TASKS) {
+        // Empty selectors resolve to the canonical My Tasks list once lists load.
+        store.setNavFilter(null);
+        store.setActiveListId(null);
+      } else if (isNavDefault(def)) {
         store.setNavFilter(def as never);
         store.setActiveListId(null);
       } else {

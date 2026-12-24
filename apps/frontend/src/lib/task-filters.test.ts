@@ -192,4 +192,33 @@ describe("filterVisibleTasks", () => {
     });
     expect(bySearch.map((t) => t.id)).toEqual(["tomorrow"]);
   });
+
+  it("treats the plain unselected state as the default My Tasks list", () => {
+    const withUnlisted = [
+      ...tasks,
+      makeTask({ id: "legacy-unlisted", due_date: TODAY, list_id: null }),
+    ];
+    const plain = filterVisibleTasks(withUnlisted, {
+      navFilter: null,
+      activeListId: null,
+      selectedTagId: null,
+      searchQuery: "",
+      defaultListId: "l1",
+    });
+    expect(plain.map((t) => t.id).sort()).toEqual(["legacy-unlisted", "today", "tomorrow"]);
+
+    const allTasks = filterVisibleTasks(withUnlisted, {
+      navFilter: "all",
+      activeListId: null,
+      selectedTagId: null,
+      searchQuery: "",
+      defaultListId: "l1",
+    });
+    expect(allTasks.map((t) => t.id).sort()).toEqual([
+      "legacy-unlisted",
+      "other-list",
+      "today",
+      "tomorrow",
+    ]);
+  });
 });

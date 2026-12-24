@@ -4397,6 +4397,9 @@ async fn tool_create_list(state: &AppState, user_id: Uuid, args: &Value) -> Tool
     if name.is_empty() {
         return ok_obj(json!({ "error": "List name is required" }));
     }
+    if task::is_reserved_list_name(&name) {
+        return ok_obj(json!({ "error": "\"My Tasks\" is reserved for the default list" }));
+    }
     let mut tx = begin(state, user_id).await?;
     let count: i64 = sql_query_scalar_infer!("SELECT COUNT(*) FROM lists WHERE user_id = $1")
         .bind(user_id)
@@ -4572,12 +4575,18 @@ async fn tool_rename_list(state: &AppState, user_id: Uuid, args: &Value) -> Tool
         .fetch_optional(&mut *tx)
         .await
         .map_err(db_err)?;
-    let Some(row) = row else {
+    let Some(_row) = row else {
         tx.rollback().await.ok();
         return ok_obj(json!({ "error": "List not found" }));
     };
-    let current: String = row.get("name");
-    if current == task::DEFAULT_LIST_NAME {
+    if task::is_reserved_list_name(&name) {
+        tx.rollback().await.ok();
+        return ok_obj(json!({ "error": "\"My Tasks\" is reserved for the default list" }));
+    }
+    let default_id = task::default_list_id(&mut *tx, user_id)
+        .await
+        .map_err(db_err)?;
+    if list_id == default_id {
         tx.rollback().await.ok();
         return ok_obj(json!({ "error": "The default 'My Tasks' list cannot be renamed." }));
     }
@@ -4622,18 +4631,17 @@ async fn tool_delete_list(state: &AppState, user_id: Uuid, args: &Value) -> Tool
         .fetch_optional(&mut *tx)
         .await
         .map_err(db_err)?;
-    let Some(row) = row else {
+    let Some(_row) = row else {
         tx.rollback().await.ok();
         return ok_obj(json!({ "error": "List not found" }));
     };
-    let current: String = row.get("name");
-    if current == task::DEFAULT_LIST_NAME {
-        tx.rollback().await.ok();
-        return ok_obj(json!({ "error": "The default 'My Tasks' list cannot be deleted." }));
-    }
     let default_id = task::default_list_id(&mut *tx, user_id)
         .await
         .map_err(db_err)?;
+    if list_id == default_id {
+        tx.rollback().await.ok();
+        return ok_obj(json!({ "error": "The default 'My Tasks' list cannot be deleted." }));
+    }
     sql_query!("UPDATE tasks SET list_id = $1 WHERE list_id = $2 AND user_id = $3")
         .bind(default_id)
         .bind(list_id)

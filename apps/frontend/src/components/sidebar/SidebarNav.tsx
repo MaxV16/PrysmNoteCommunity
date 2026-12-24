@@ -14,6 +14,7 @@ import {
   readDefaultList,
 } from "@/lib/preferences";
 import { usePreferencesStore } from "@/stores/preferences-store";
+import { getDefaultListId } from "@/lib/lists";
 
 interface SidebarNavProps {
   view: WorkspaceView;
@@ -178,10 +179,16 @@ export function SidebarNav({ view, onSelectView, financeOn, watchlistOn, habitsO
 
   const selectView = (v: WorkspaceView) => {
     onSelectView(v);
-    if (v === "timeline") setNavFilter(null);
-    // Lists are task-scoped; leaving the workspace clears the active list so a
-    // Finance/Watchlist session doesn't leave a stale task filter on return.
-    if (v !== "timeline") setActiveListId(null);
+    if (v === "timeline") {
+      // Returning to the timeline lands on My Tasks unless a list was already
+      // active (smart filters are cleared by the workspace switch).
+      setNavFilter(null);
+      if (!useAppStore.getState().activeListId) setActiveListId(null);
+    } else {
+      // Leaving the task workspace clears any list selection; returning later
+      // resolves back to My Tasks.
+      setActiveListId(null);
+    }
   };
 
   return (
@@ -197,8 +204,17 @@ export function SidebarNav({ view, onSelectView, financeOn, watchlistOn, habitsO
                 key={item.filter}
                 onClick={() => {
                   if (view !== "timeline") onSelectView("timeline");
-                  setActiveListId(null);
-                  setNavFilter(isActive ? null : item.filter);
+                  if (isActive) {
+                    // Turning off a smart list returns to My Tasks, never to an
+                    // unfiltered all-tasks view.
+                    setNavFilter(null);
+                    setActiveListId(getDefaultListId(useAppStore.getState().lists));
+                  } else {
+                    // Smart lists are global filters, so clear any list scope
+                    // after setting the filter (it keeps activeListId null).
+                    setNavFilter(item.filter);
+                    setActiveListId(null);
+                  }
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();

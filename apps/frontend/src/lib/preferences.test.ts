@@ -7,7 +7,7 @@ import {
   PREFERENCES_KEY,
   PREF_DEFAULT_VIEW,
   PREF_DEFAULT_LIST,
-  DEFAULT_LANDING_ALL,
+  DEFAULT_LANDING_MY_TASKS,
   readDefaultList,
   isNavDefault,
 } from "./preferences";
@@ -104,9 +104,9 @@ describe("default landing list", () => {
     localStorage.clear();
   });
 
-  it("defaults to the All Tasks smart list", () => {
-    expect(readDefaultList()).toBe(DEFAULT_LANDING_ALL);
-    expect(DEFAULT_LANDING_ALL).toBe("all");
+  it("defaults to the My Tasks sentinel", () => {
+    expect(readDefaultList()).toBe(DEFAULT_LANDING_MY_TASKS);
+    expect(DEFAULT_LANDING_MY_TASKS).toBe("mytasks");
   });
 
   it("reads a saved list id from the cache", () => {
@@ -116,9 +116,9 @@ describe("default landing list", () => {
 
   it("ignores empty or non-string stored values", () => {
     localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ [PREF_DEFAULT_LIST]: "" }));
-    expect(readDefaultList()).toBe(DEFAULT_LANDING_ALL);
+    expect(readDefaultList()).toBe(DEFAULT_LANDING_MY_TASKS);
     localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ [PREF_DEFAULT_LIST]: 42 }));
-    expect(readDefaultList()).toBe(DEFAULT_LANDING_ALL);
+    expect(readDefaultList()).toBe(DEFAULT_LANDING_MY_TASKS);
   });
 
   it("classifies smart-filter values as nav defaults, list ids as not", () => {
@@ -127,6 +127,7 @@ describe("default landing list", () => {
     expect(isNavDefault("next7")).toBe(true);
     expect(isNavDefault("completed")).toBe(true);
     expect(isNavDefault("list-123")).toBe(false);
+    expect(isNavDefault("mytasks")).toBe(false);
     expect(isNavDefault("")).toBe(false);
   });
 });

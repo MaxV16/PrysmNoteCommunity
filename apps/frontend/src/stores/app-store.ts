@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { Task, TaskList } from "@/types/task";
 import type { ChatMessage } from "@/types/ai";
+import { getDefaultListId } from "@/lib/lists";
 
 interface Tag {
   id: string;
@@ -90,8 +91,30 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!changed) return state;
       return { tasks: Array.from(byId.values()) };
     }),
-  setLists: (lists) => set({ lists }),
-  setActiveListId: (id) => set({ activeListId: id }),
+  setLists: (lists) =>
+    set((state) => {
+      const defaultId = getDefaultListId(lists);
+      const activeExists =
+        state.activeListId !== null && lists.some((l) => l.id === state.activeListId);
+      if (state.navFilter === null) {
+        if (!activeExists) {
+          return { lists, activeListId: defaultId };
+        }
+        return { lists };
+      }
+      if (state.activeListId !== null && !activeExists) {
+        return { lists, activeListId: null };
+      }
+      return { lists };
+    }),
+  setActiveListId: (id) =>
+    set((state) => {
+      if (id === null && state.navFilter === null) {
+        const defaultId = getDefaultListId(state.lists);
+        if (defaultId) return { activeListId: defaultId };
+      }
+      return { activeListId: id };
+    }),
   setTags: (tags) => set({ tags }),
   addTag: (tag) => set((state) => ({ tags: [...state.tags, tag] })),
   removeTag: (id) => set((state) => ({ tags: state.tags.filter((t) => t.id !== id) })),
@@ -117,6 +140,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   setMobileActionTaskId: (id) => set({ mobileActionTaskId: id }),
   setSelectedTagId: (id) => set({ selectedTagId: id }),
   setSearchQuery: (query) => set({ searchQuery: query }),
-  setNavFilter: (filter) => set({ navFilter: filter }),
+  setNavFilter: (filter) =>
+    set((state) => {
+      if (filter === null && state.activeListId === null) {
+        const defaultId = getDefaultListId(state.lists);
+        if (defaultId) return { navFilter: null, activeListId: defaultId };
+      }
+      return { navFilter: filter };
+    }),
   reset: () => set({ ...initialState }),
 }));

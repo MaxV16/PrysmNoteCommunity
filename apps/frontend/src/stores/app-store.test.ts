@@ -143,6 +143,40 @@ describe("app-store", () => {
     useAppStore.getState().setNavFilter(null);
   });
 
+  it("resolves an empty list selection to the canonical default list", () => {
+    const lists = [
+      { id: "other", name: "Work", position: 1, created_at: null, updated_at: null },
+      {
+        id: "default",
+        name: "My Tasks",
+        position: 0,
+        is_default: true,
+        created_at: null,
+        updated_at: null,
+      },
+    ];
+    useAppStore.getState().reset();
+    useAppStore.getState().setLists(lists);
+    expect(useAppStore.getState().activeListId).toBe("default");
+
+    useAppStore.getState().setActiveListId("other");
+    expect(useAppStore.getState().activeListId).toBe("other");
+
+    // Clearing with no smart filter returns to My Tasks.
+    useAppStore.getState().setActiveListId(null);
+    expect(useAppStore.getState().activeListId).toBe("default");
+
+    // A smart filter keeps a null list so it stays global.
+    useAppStore.getState().setNavFilter("all");
+    useAppStore.getState().setActiveListId(null);
+    expect(useAppStore.getState().activeListId).toBeNull();
+
+    // Turning off the smart filter lands on My Tasks.
+    useAppStore.getState().setNavFilter(null);
+    expect(useAppStore.getState().activeListId).toBe("default");
+    useAppStore.getState().reset();
+  });
+
   it("reset restores every field to its initial value", () => {
     useAppStore.getState().setTasks([{ id: "1", title: "T", status: "todo" } as any]);
     useAppStore.getState().setTags([{ id: "1", name: "urgent", color: null }]);

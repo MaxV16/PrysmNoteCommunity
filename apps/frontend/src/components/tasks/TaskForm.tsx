@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from "react";
 import { useAppStore } from "@/stores/app-store";
 import type { Task, TaskStatus } from "@/types/task";
 import { toLocalDateString } from "@/lib/utils";
+import { getDefaultListId } from "@/lib/lists";
 import { normalizePriority, type PriorityTier } from "@/lib/priority";
 import { applyEnd, parseEnd, type RecurrenceEnd } from "@/lib/recurrence";
 import { TASK_TITLE_MAX, TASK_DESCRIPTION_MAX } from "@/lib/char-limits";
@@ -209,6 +210,7 @@ export function TaskForm({ onSubmit, onCancel, initial, defaultDate, defaultStat
   const tags = useAppStore((s) => s.tags);
   const lists = useAppStore((s) => s.lists);
   const activeListId = useAppStore((s) => s.activeListId);
+  const defaultListId = getDefaultListId(lists);
   const [title, setTitle] = useState(initial?.title || "");
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const titleRef = useRef<HTMLInputElement | null>(null);
@@ -222,7 +224,9 @@ export function TaskForm({ onSubmit, onCancel, initial, defaultDate, defaultStat
   const [status, setStatus] = useState<TaskStatus>(initial?.status || defaultStatus || "todo");
   const [priority, setPriority] = useState<PriorityTier>(initial?.priority ? normalizePriority(initial.priority) : 2);
   const [selectedTags, setSelectedTags] = useState<string[]>(() => initial?.tags?.map((t) => t.id) ?? []);
-  const [listId, setListId] = useState<string>(initial?.list_id || activeListId || "");
+  const [listId, setListId] = useState<string>(
+    initial?.list_id || activeListId || defaultListId || ""
+  );
   const [estimatedMinutes, setEstimatedMinutes] = useState(
     initial?.estimated_minutes?.toString() || (initial ? "" : "30")
   );
@@ -457,12 +461,13 @@ export function TaskForm({ onSubmit, onCancel, initial, defaultDate, defaultStat
         <ChipSelect
           label="List"
           ariaLabel="List"
-          value={listId}
+          value={listId || defaultListId || ""}
           onChange={setListId}
-          options={[
-            { value: "", label: "My Tasks" },
-            ...lists.map((l) => ({ value: l.id, label: l.name })),
-          ]}
+          options={
+            lists.length > 0
+              ? lists.map((l) => ({ value: l.id, label: l.name }))
+              : [{ value: "", label: "My Tasks" }]
+          }
         />
         <ChipSelect
           label="Status"
